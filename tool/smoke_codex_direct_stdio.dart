@@ -2,12 +2,12 @@
 // ignore_for_file: avoid_relative_lib_imports
 
 // Takes a checksum-verified official Codex binary; never uses ambient login.
-import 'dart:async';
 import 'dart:io';
 
 import '../lib/kernel/codex_direct/rpc.dart';
 import '../lib/kernel/codex_direct/catalog.dart';
 import '../lib/kernel/codex_direct/connection.dart';
+import '../lib/kernel/codex_direct/local_host.dart';
 
 Future<void> main(List<String> args) async {
   if (args.length != 1 && (args.length != 2 || args[1] != '--custom-route')) {
@@ -21,7 +21,6 @@ Future<void> main(List<String> args) async {
   }
   final scratch = await Directory.systemTemp.createTemp('bao-codex-smoke-');
   CodexHostConnection? connection;
-  StreamSubscription<List<int>>? errors;
   try {
     final home = await Directory('${scratch.path}/home').create();
     final data = await Directory('${scratch.path}/codex').create();
@@ -31,11 +30,11 @@ Future<void> main(List<String> args) async {
         'chatgpt_base_url = "https://example.invalid/backend-api/"\n',
       );
     }
-    final process = await Process.start(
-      binary.path,
-      ['app-server', '--listen', 'stdio://'],
-      workingDirectory: scratch.path,
-      includeParentEnvironment: false,
+    final host = connection = await launchLocalCodexHost(
+      binary: binary.path,
+      cwd: scratch.path,
+      onEvent: (_) {},
+      onServerRequest: (_) => throw StateError('Unexpected server request.'),
       environment: {
         'HOME': home.path,
         'USERPROFILE': home.path,
@@ -43,22 +42,6 @@ Future<void> main(List<String> args) async {
         'PATH': Platform.environment['PATH'] ?? '',
         'SystemRoot': ?Platform.environment['SystemRoot'],
         'TEMP': ?Platform.environment['TEMP'],
-      },
-    );
-    errors = process.stderr.listen((_) {});
-    final host = connection = await connectCodexHost(
-      stdout: process.stdout,
-      send: process.stdin.add,
-      onEvent: (_) {},
-      onServerRequest: (_) => throw StateError('Unexpected server request.'),
-      terminate: () async {
-        try {
-          await process.stdin.close().timeout(const Duration(seconds: 2));
-          await process.exitCode.timeout(const Duration(seconds: 2));
-        } on Object {
-          process.kill();
-          await process.exitCode.timeout(const Duration(seconds: 5));
-        }
       },
     );
     try {
@@ -76,7 +59,6 @@ Future<void> main(List<String> args) async {
     stdout.writeln('Official App Server initialized over stdio (signed out).');
   } finally {
     await connection?.close();
-    await errors?.cancel();
     await scratch.delete(recursive: true);
   }
 }

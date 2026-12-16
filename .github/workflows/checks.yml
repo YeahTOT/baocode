@@ -61,6 +61,7 @@ jobs:
           dart tool/test_codex_direct_route.dart
           dart tool/test_codex_direct_catalog.dart
           dart tool/test_codex_direct_connection.dart
+          dart tool/test_codex_direct_executable.dart
           cli_dir="$(mktemp -d)"
           trap 'rm -rf "$cli_dir"' EXIT
           asset=codex-x86_64-unknown-linux-musl.tar.gz
@@ -136,3 +137,38 @@ jobs:
           else
             flutter test
           fi
+
+  codex-direct-windows:
+    name: Windows native Codex handshake
+    if: github.ref == 'refs/heads/feature/codex-direct'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+          pub-cache: true
+      - run: flutter pub get
+      - name: Validate official Windows Codex 0.177.3
+        shell: pwsh
+        run: |
+          $asset = 'codex-x86_64-pc-windows-msvc.exe.tar.gz'
+          $archive = Join-Path $env:RUNNER_TEMP $asset
+          curl.exe -fsSL --retry 2 "https://github.com/openai/codex/releases/download/rust-v0.177.3/$asset" -o $archive
+          if ($LASTEXITCODE -ne 0) { throw 'Codex download failed' }
+          $actual = (Get-FileHash -Algorithm SHA256 $archive).Hash
+          if ($actual -ine 'c919838d6e1d056544ff0d9b5e5a32e47e9e6236020d2aebf4bc5ddb07755879') {
+            throw 'Unexpected official Codex archive hash'
+          }
+          tar.exe -xzf $archive -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw 'Codex extraction failed' }
+          $exe = Join-Path $env:RUNNER_TEMP 'codex-x86_64-pc-windows-msvc.exe'
+          dart tool/test_codex_direct_executable.dart
+          if ($LASTEXITCODE -ne 0) { throw 'Executable verification test failed' }
+          dart tool/smoke_codex_direct_stdio.dart $exe
+          if ($LASTEXITCODE -ne 0) { throw 'Official App Server handshake failed' }
+          dart tool/smoke_codex_direct_stdio.dart $exe --custom-route
+          if ($LASTEXITCODE -ne 0) { throw 'Custom route validation failed' }

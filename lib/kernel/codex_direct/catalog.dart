@@ -31,8 +31,9 @@ Future<CodexHostCatalog> loadCodexCatalog(
 ) async {
   await requireStockCodexRoute(rpc, projectCwd);
   final account = await readCodexHostAccount(rpc);
-  if (account != CodexHostAccount.chatgpt)
+  if (account != CodexHostAccount.chatgpt) {
     return (account: account, models: const <CodexCatalogModel>[]);
+  }
   final models = <CodexCatalogModel>[];
   final ids = <String>{};
   final cursors = <String>{};
