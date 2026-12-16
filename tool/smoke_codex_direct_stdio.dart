@@ -41,9 +41,8 @@ Future<void> main(List<String> args) async {
         'USERPROFILE': home.path,
         'CODEX_HOME': data.path,
         'PATH': Platform.environment['PATH'] ?? '',
-        if (Platform.environment['SystemRoot'] case final root?)
-          'SystemRoot': root,
-        if (Platform.environment['TEMP'] case final temp?) 'TEMP': temp,
+        'SystemRoot': ?Platform.environment['SystemRoot'],
+        'TEMP': ?Platform.environment['TEMP'],
       },
     );
     errors = process.stderr.listen((_) {});

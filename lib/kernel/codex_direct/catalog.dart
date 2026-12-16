@@ -43,7 +43,7 @@ Future<CodexHostCatalog> loadCodexCatalog(
       'modelProvider': 'openai',
       'includeHidden': false,
       'limit': limit,
-      if (cursor != null) 'cursor': cursor,
+      'cursor': ?cursor,
     });
     if (result['data'] case final List data when data.length <= limit) {
       for (final item in data) {
@@ -69,11 +69,12 @@ Future<CodexHostCatalog> loadCodexCatalog(
       final String value when value.isNotEmpty && cursors.add(value) => value,
       _ => throw const CodexDirectRpcException('Invalid Codex catalog cursor.'),
     };
-    if (cursor == null)
+    if (cursor == null) {
       return (
         account: account,
         models: List<CodexCatalogModel>.unmodifiable(models),
       );
+    }
   }
   throw const CodexDirectRpcException(
     'Codex model catalog exceeded the limit.',

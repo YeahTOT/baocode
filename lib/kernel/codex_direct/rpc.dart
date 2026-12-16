@@ -7,14 +7,12 @@ import 'dart:typed_data';
 final class CodexDirectRpc {
   CodexDirectRpc({
     required Stream<List<int>> stdout,
-    required void Function(List<int>) send,
-    required void Function(Map<String, Object?>) onEvent,
-    required void Function(Map<String, Object?>) onServerRequest,
+    required this._send,
+    required this._onEvent,
+    required this._onServerRequest,
     this.maxLineBytes = 16 << 20,
     this.requestTimeout = const Duration(seconds: 30),
-  }) : _send = send,
-       _onEvent = onEvent,
-       _onServerRequest = onServerRequest {
+  }) {
     if (maxLineBytes <= 0 || requestTimeout <= Duration.zero) {
       throw ArgumentError('Invalid App Server RPC bounds.');
     }
@@ -69,7 +67,7 @@ final class CodexDirectRpc {
 
   void notify(String method, [Map<String, Object?>? params]) {
     _ensureOpen();
-    _write(_encode({'method': method, if (params != null) 'params': params}));
+    _write(_encode({'method': method, 'params': ?params}));
   }
 
   void reply(Object id, Map<String, Object?> result) {
@@ -160,8 +158,9 @@ final class CodexDirectRpc {
     }
     if (id is! int) throw const FormatException();
     final pending = _pending.remove(id);
-    if (pending == null)
+    if (pending == null) {
       return; // A timed-out reply cannot complete another call.
+    }
     pending.timer.cancel();
     if (message['error'] case {'code': final int code}) {
       pending.reply.completeError(
