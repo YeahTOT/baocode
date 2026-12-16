@@ -11,6 +11,7 @@ import '../../models/model_provider.dart'
 import '../../models/model_providers.dart';
 import '../../models/model_runtime.dart' show codexService;
 import '../../models/model_welcome.dart';
+import '../../remote/remote_location.dart';
 import '../../settings/settings_dialog.dart'
     show SettingsOpener, SettingsSection;
 import '../../theme/app_theme.dart';
@@ -19,6 +20,7 @@ import '../../theme/theme_optical_widgets.dart';
 import '../chat_session.dart';
 import '../resume_after_reset.dart';
 import '../widgets/hover_builder.dart';
+import 'codex_sign_in_dialog.dart';
 import 'composer_picker.dart';
 
 /// The pill that picks [session]'s model, each model's settings (its
@@ -142,7 +144,8 @@ class SessionModelPicker extends StatelessWidget {
     final model = session.pickerModels;
     final l10n = context.l10n;
     final offersProviders = session.offersPickerProviders;
-    if (model == null && !offersProviders) {
+    final deviceSignIn = session.pickerDeviceSignIn;
+    if (model == null && !offersProviders && deviceSignIn == null) {
       if (!session.health.noModel) return const SizedBox.shrink();
       return _SetUpPill(
         label: l10n.modelSetUp,
@@ -157,7 +160,9 @@ class SessionModelPicker extends StatelessWidget {
     final needsText = session.pickerNeedsTextDraft;
     final chooser = KernelOption(
       '@@kernel/chooser',
-      needsText
+      deviceSignIn != null
+          ? 'Codex · ${l10n.accountsSignIn}'
+          : needsText
           ? 'Codex · ${l10n.modelsNoImages}'
           : failed
           ? 'Codex · ${l10n.modelsRetry}'
@@ -170,6 +175,7 @@ class SessionModelPicker extends StatelessWidget {
     final options = <KernelOption>[
       ...?model?.options,
       if (model == null ||
+          deviceSignIn != null ||
           needsText ||
           failed ||
           health?.status == KernelHealthStatus.starting)
@@ -229,7 +235,22 @@ class SessionModelPicker extends StatelessWidget {
       focusNode: focusNode,
       onSelected: (option) {
         if (option.id == chooser.id) {
-          session.discoverPickerModels();
+          if (deviceSignIn != null) {
+            final cwd =
+                session.kernelContext.cwd ?? session.kernelContext.resume?.cwd;
+            final host = cwd == null ? null : RemoteLocation.hostOf(cwd);
+            unawaited(
+              showCodexSignIn(
+                context,
+                deviceSignIn,
+                host == null
+                    ? l10n.sidebarThisMachine
+                    : RemoteLocation.hostName(host),
+              ),
+            );
+          } else {
+            session.discoverPickerModels();
+          }
         } else {
           model?.onSelected(option);
         }

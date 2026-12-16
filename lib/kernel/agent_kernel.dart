@@ -358,6 +358,13 @@ abstract interface class RenamesSession {
   void rename(String title);
 }
 
+/// Interactive sign-in performed by this kernel on its own host.
+abstract interface class OffersDeviceSignIn {
+  bool get canBeginDeviceSignIn;
+  Future<({String code, Uri url, Future<bool> confirmed})?> beginDeviceSignIn();
+  void cancelDeviceSignIn();
+}
+
 /// Takes pictures with a message ([KernelTurn.images]).
 abstract interface class AcceptsImages {}
 

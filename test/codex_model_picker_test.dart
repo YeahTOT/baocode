@@ -18,6 +18,15 @@ class _RecordingCodex implements CodexTransport {
   final writes = <Map<String, Object?>>[];
   String? endpoint;
   String threadProvider = 'openai';
+  String? accountType = 'chatgpt';
+
+  void finishDeviceSignIn() {
+    accountType = 'chatgpt';
+    _out.add({
+      'method': 'account/login/completed',
+      'params': {'loginId': 'fixture-login', 'success': true},
+    });
+  }
 
   @override
   Stream<Map<String, Object?>> get messages => _out.stream;
@@ -29,9 +38,16 @@ class _RecordingCodex implements CodexTransport {
     final result = switch (message['method']) {
       'initialize' => {'userAgent': 'fixture'},
       'account/read' => {
-        'account': {'type': 'chatgpt'},
+        'account': accountType == null ? null : {'type': accountType},
         'requiresOpenaiAuth': true,
       },
+      'account/login/start' => {
+        'type': 'chatgptDeviceCode',
+        'loginId': 'fixture-login',
+        'userCode': 'CODE-12345',
+        'verificationUrl': 'https://auth.openai.com/codex/device',
+      },
+      'account/login/cancel' => {'status': 'canceled'},
       'config/read' => {
         'config': {
           'model_provider': null,
@@ -211,4 +227,57 @@ void main() {
       'model/list',
     ]);
   });
+
+  testWidgets(
+    'the signed-out device flow starts only from the model menu action',
+    (tester) async {
+      server.accountType = null;
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final chat = session();
+      addTearDown(chat.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: ChatScreen(session: chat),
+        ),
+      );
+      await tester.pump();
+      final modelMenu = find.descendant(
+        of: find.byType(SessionModelPicker),
+        matching: find.byType(ComposerPicker),
+      );
+      await tester.tap(modelMenu);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        server.writes.where((m) => m['method'] == 'account/login/start'),
+        isEmpty,
+      );
+      final action = find.text('Codex · Sign In').hitTestable();
+      expect(action, findsOneWidget);
+      await tester.tap(action);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('CODE-12345'), findsOneWidget);
+      expect(
+        server.writes.where((m) => m['method'] == 'account/login/start'),
+        hasLength(1),
+      );
+      expect(
+        server.writes.where((m) => m['method'] == 'thread/start'),
+        isEmpty,
+      );
+      server.finishDeviceSignIn();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('CODE-12345'), findsNothing);
+      await tester.tap(modelMenu);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Project GPT').hitTestable(), findsOneWidget);
+      expect(launches, 1);
+    },
+  );
 }

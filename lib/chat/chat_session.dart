@@ -464,6 +464,16 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
 
   KernelHealth? get pickerProviderHealth => _pickerKernel?.health;
 
+  OffersDeviceSignIn? get pickerDeviceSignIn {
+    for (final driver in [_pickerKernel, _kernel]) {
+      if (driver case final OffersDeviceSignIn signIn
+          when signIn.canBeginDeviceSignIn) {
+        return signIn;
+      }
+    }
+    return null;
+  }
+
   bool get pickerNeedsTextDraft =>
       _pickerKernel != null &&
       _pickerKernel is! AcceptsImages &&
@@ -474,7 +484,8 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   void discoverPickerModels() {
     final alternate = _pickerAlternate;
     if (_disposed || alternate == null) return;
-    if (_pickerKernel?.health.status == KernelHealthStatus.failed) {
+    if (_pickerKernel?.health.status == KernelHealthStatus.failed &&
+        pickerDeviceSignIn == null) {
       _dropPickerKernel();
     }
     if (_pickerKernel != null) return;

@@ -7,6 +7,7 @@ import '../../chat/chat_models.dart';
 import '../agent_kernel.dart';
 import '../kernel_event.dart';
 import '../kernel_types.dart';
+import 'codex_device_login.dart';
 import 'codex_discovery.dart';
 import 'codex_rpc.dart';
 import 'codex_session.dart';
@@ -26,6 +27,7 @@ class CodexKernel
         ProvidesCommands,
         ReportsContext,
         ReportsUsage,
+        OffersDeviceSignIn,
         RewindsConversation {
   CodexKernel(
     this.descriptor,
@@ -63,6 +65,8 @@ class CodexKernel
   final Map<String, String> _settings;
   final _catalog = <String, CodexModel>{};
   Future<bool>? _connecting;
+  bool _needsDeviceSignIn = false;
+  CodexDeviceLogin? _deviceLogin;
 
   void _bind(CodexTransport transport, {String? cwd, String? resumeId}) {
     final rpc = _rpc = CodexRpc(transport);
@@ -112,6 +116,16 @@ class CodexKernel
       final account = await discovery.account();
       if (_disposed || _health.status == KernelHealthStatus.failed)
         return false;
+      if (account.kind == CodexAccountKind.signedOut) {
+        _needsDeviceSignIn = await _officialRoute(discovery);
+        if (_disposed) return false;
+        _fail(
+          _needsDeviceSignIn
+              ? 'Sign in to Codex from this project’s model menu.'
+              : _routeUnavailable,
+        );
+        return false;
+      }
       if (account.kind != CodexAccountKind.chatgpt) {
         _fail(
           'Sign in with ChatGPT in the official Codex CLI on this project’s host, then reopen the chat.',
@@ -124,26 +138,7 @@ class CodexKernel
       }
       if (_disposed || _health.status == KernelHealthStatus.failed)
         return false;
-      final models = await discovery.models();
-      if (_disposed || _health.status == KernelHealthStatus.failed)
-        return false;
-      _catalog.addEntries(models.map((entry) => MapEntry(entry.id, entry)));
-      model.options = [
-        for (final entry in models)
-          KernelOption(
-            entry.id,
-            entry.label,
-            Icons.bolt_rounded,
-            entry.description,
-          ),
-      ];
-      final preferred = _preferredModel;
-      model.reported = model.options.any((choice) => choice.id == preferred)
-          ? preferred
-          : models.where((entry) => entry.isDefault).firstOrNull?.id;
-      _health = KernelHealth.ready;
-      emitInfoChanged();
-      return true;
+      return await _loadModelChoices(discovery);
     } on Object {
       _fail(
         'Could not connect to Codex App Server on this project’s host. '
@@ -151,6 +146,110 @@ class CodexKernel
       );
       return false;
     }
+  }
+
+  Future<bool> _loadModelChoices(CodexDiscovery discovery) async {
+    final models = await discovery.models();
+    if (_disposed || _health.status == KernelHealthStatus.failed) return false;
+    _catalog.addEntries(models.map((entry) => MapEntry(entry.id, entry)));
+    model.options = [
+      for (final entry in models)
+        KernelOption(
+          entry.id,
+          entry.label,
+          Icons.bolt_rounded,
+          entry.description,
+        ),
+    ];
+    final preferred = _preferredModel;
+    model.reported = model.options.any((choice) => choice.id == preferred)
+        ? preferred
+        : models.where((entry) => entry.isDefault).firstOrNull?.id;
+    _health = KernelHealth.ready;
+    emitInfoChanged();
+    return true;
+  }
+
+  @override
+  bool get canBeginDeviceSignIn =>
+      !_disposed && _needsDeviceSignIn && _deviceLogin == null && _rpc != null;
+
+  @override
+  Future<({String code, Uri url, Future<bool> confirmed})?>
+  beginDeviceSignIn() async {
+    if (!canBeginDeviceSignIn) return null;
+    final rpc = _rpc!;
+    final flow = _deviceLogin = CodexDeviceLogin(rpc);
+    try {
+      final discovery = CodexDiscovery(rpc);
+      final account = await discovery.account();
+      if (account.kind != CodexAccountKind.signedOut ||
+          !await _officialRoute(discovery) ||
+          _disposed ||
+          _deviceLogin != flow) {
+        if (_deviceLogin == flow) cancelDeviceSignIn();
+        return null;
+      }
+      final challenge = await flow.begin();
+      if (challenge == null || _disposed || _deviceLogin != flow) return null;
+      return (
+        code: challenge.code,
+        url: challenge.url,
+        confirmed: _confirmDeviceSignIn(flow, discovery),
+      );
+    } on Object {
+      if (_deviceLogin == flow) cancelDeviceSignIn();
+      return null;
+    }
+  }
+
+  Future<bool> _confirmDeviceSignIn(
+    CodexDeviceLogin flow,
+    CodexDiscovery discovery,
+  ) async {
+    final accepted = await flow.completed;
+    if (_disposed || _deviceLogin != flow) return false;
+    if (!accepted) {
+      cancelDeviceSignIn();
+      return false;
+    }
+    return await (_connecting = _reloadAfterSignIn(flow, discovery));
+  }
+
+  Future<bool> _reloadAfterSignIn(
+    CodexDeviceLogin flow,
+    CodexDiscovery discovery,
+  ) async {
+    try {
+      final account = await discovery.account();
+      if (_disposed || _deviceLogin != flow) return false;
+      _needsDeviceSignIn = account.kind == CodexAccountKind.signedOut;
+      if (account.kind != CodexAccountKind.chatgpt ||
+          !await _officialRoute(discovery) ||
+          _disposed ||
+          _deviceLogin != flow) {
+        return false;
+      }
+      _health = const KernelHealth(KernelHealthStatus.starting);
+      emitInfoChanged();
+      return await _loadModelChoices(discovery);
+    } on Object {
+      _fail('Could not verify the ChatGPT sign-in on this project’s host.');
+      return false;
+    } finally {
+      if (_deviceLogin == flow) {
+        _deviceLogin = null;
+        if (!_disposed) emitInfoChanged();
+      }
+    }
+  }
+
+  @override
+  void cancelDeviceSignIn() {
+    final flow = _deviceLogin;
+    _deviceLogin = null;
+    flow?.cancel();
+    if (flow != null && !_disposed) emitInfoChanged();
   }
 
   @override
@@ -536,6 +635,7 @@ class CodexKernel
   @override
   void dispose() {
     _disposed = true;
+    cancelDeviceSignIn();
     _interruptDeadline?.cancel();
     unawaited(_subscription?.cancel());
     _session?.close();
