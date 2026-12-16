@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:bao_remote/client.dart' show SshAuth, SshServer;
 import 'package:baocode/kernel/codex_direct/catalog.dart';
 import 'package:baocode/kernel/codex_direct/project_runtime.dart';
 import 'package:baocode/models/secret_store.dart';
