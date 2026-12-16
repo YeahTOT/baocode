@@ -11,7 +11,7 @@ const codexDirectLinuxX64Sha256 =
 const codexDirectWindowsX64Sha256 =
     '93964f27dbf1e66e88abb933a8dc31e8e8985228ed3a12d001edff8753d082c2';
 
-const _blockedOverrides = {
+const codexProviderEnvOverrides = {
   'CODEX_API_KEY',
   'OPENAI_API_KEY',
   'OPENAI_BASE_URL',
@@ -49,7 +49,7 @@ Future<CodexHostConnection> launchLocalCodexHost({
       includeParentEnvironment: false,
       environment: {
         for (final entry in (environment ?? Platform.environment).entries)
-          if (!_blockedOverrides.contains(entry.key.toUpperCase()))
+          if (!codexProviderEnvOverrides.contains(entry.key.toUpperCase()))
             entry.key: entry.value,
       },
     );
