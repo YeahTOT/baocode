@@ -87,6 +87,16 @@ jobs:
           flutter test test/models/codex_direct_wiring_test.dart
           flutter test test/codex_model_entry_test.dart
           flutter test test/codex_owned_catalog_test.dart
+      - name: Record compatibility baseline on unchanged official 2.0.14
+        if: github.ref == 'refs/heads/feature/codex-direct'
+        continue-on-error: true
+        run: |
+          baseline=2eddef5ea9fcab9dd95c466fe0dd112f29f46955
+          git fetch --no-tags --depth=1 origin "$baseline"
+          git worktree add --detach "$RUNNER_TEMP/bao-official-baseline" "$baseline"
+          cd "$RUNNER_TEMP/bao-official-baseline"
+          flutter pub get
+          flutter test test/models/models_test.dart test/models/codex_test.dart test/chat/model_picker_test.dart test/composer_test.dart test/kernel_ui_test.dart test/workspace_test.dart
       - name: Verify existing chats and configured API providers
         if: github.ref == 'refs/heads/feature/codex-direct'
         run: |

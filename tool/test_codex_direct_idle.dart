@@ -19,7 +19,8 @@ Future<void> main() async {
   if (releases != 0) throw StateError('The conversation was visible again.');
   idle.hide();
   await Future<void>.delayed(const Duration(milliseconds: 40));
-  if (releases != 1)
+  if (releases != 1) {
     throw StateError('The idle native process was not released.');
+  }
   idle.dispose();
 }
