@@ -27,6 +27,7 @@ jobs:
       - run: dart tool/test_codex_discovery.dart
       - run: dart tool/test_codex_windows_executable.dart
       - run: flutter test test/kernel_test.dart --dart-define=BAOCODE_CODEX_PREVIEW=true --plain-name 'Codex adapter'
+      - run: flutter test test/codex_model_picker_test.dart --dart-define=BAOCODE_CODEX_PREVIEW=true
       - name: Compile this revision's Linux SSH servers
         shell: bash
         run: |

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show Icons;
 import 'package:path/path.dart' as p;
 
 import '../kernel/agent_kernel.dart';
@@ -202,8 +203,8 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   /// sequence.
   final Map<String, int> _keptPaths = {};
 
-  void _connect(KernelDescriptor descriptor) {
-    _kernel = descriptor.create(kernelContext);
+  void _connect(KernelDescriptor descriptor, {AgentKernel? prepared}) {
+    _kernel = prepared ?? descriptor.create(kernelContext);
     if ((_kernel, _openReview, kernelContext.cwd) case (
       final WatchesEdits kernel,
       _?,
@@ -223,6 +224,7 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
       return;
     }
     if (event is KernelInfoChanged || _transcript.apply(event)) {
+      if (kernelLocked) _dropPickerKernel();
       if (AutoKeepChangesSetting.current()) {
         _keptSeq = _transcript.lastSeq;
         _keptPaths.clear();
@@ -390,7 +392,10 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   void detach() {
     _views--;
     scheduleMicrotask(() {
-      if (_views == 0 && !_disposed) _kernel.release();
+      if (_views == 0 && !_disposed) {
+        _dropPickerKernel();
+        _kernel.release();
+      }
     });
   }
 
@@ -416,14 +421,142 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
 
   void setKernel(KernelDescriptor descriptor) {
     if (kernelLocked || descriptor.id == kernel.id) return;
+    _dropPickerKernel();
+    _replaceKernel(descriptor);
+  }
+
+  void _replaceKernel(
+    KernelDescriptor descriptor, {
+    AgentKernel? prepared,
+    String? modelId,
+  }) {
     unawaited(_subscription?.cancel());
     _kernel.dispose();
     _transcript = Transcript(
       changes: [for (final edit in _transcript.edits) edit.change],
       queuedInPlace: _queuedInPlace,
     );
-    _connect(descriptor);
+    _connect(descriptor, prepared: prepared);
+    if ((modelId, _kernel) case (final String id, final SelectsModel active)) {
+      active.model.select(id);
+    }
     notifyListeners();
+  }
+
+  // --- Model menu routing ------------------------------------------------------
+
+  AgentKernel? _pickerKernel;
+  StreamSubscription<KernelEvent>? _pickerSubscription;
+
+  KernelDescriptor? get _pickerAlternate {
+    if (kernelLocked) return null;
+    final current = kernel;
+    return kernels
+        .where((option) => option.id != current.id)
+        .where(
+          (option) =>
+              option.discoverInModelPicker || current.discoverInModelPicker,
+        )
+        .firstOrNull;
+  }
+
+  bool get offersPickerProviders => _pickerAlternate != null;
+
+  KernelHealth? get pickerProviderHealth => _pickerKernel?.health;
+
+  bool get pickerNeedsTextDraft =>
+      _pickerKernel != null &&
+      _pickerKernel is! AcceptsImages &&
+      draft.images.isNotEmpty;
+
+  /// Open the second driver on this project's host, not on app/chat startup.
+  /// Start no thread and send nothing while listing its models.
+  void discoverPickerModels() {
+    final alternate = _pickerAlternate;
+    if (_disposed || alternate == null) return;
+    if (_pickerKernel?.health.status == KernelHealthStatus.failed) {
+      _dropPickerKernel();
+    }
+    if (_pickerKernel != null) return;
+    final candidate = _pickerKernel = alternate.create(kernelContext);
+    _pickerSubscription = candidate.events.listen((_) {
+      if (!_disposed && identical(_pickerKernel, candidate)) notifyListeners();
+    });
+    if (alternate.discoverInModelPicker) candidate.prepare();
+    notifyListeners();
+  }
+
+  AgentKernel? _takePickerKernel() {
+    unawaited(_pickerSubscription?.cancel());
+    _pickerSubscription = null;
+    final candidate = _pickerKernel;
+    _pickerKernel = null;
+    return candidate;
+  }
+
+  void _dropPickerKernel() => _takePickerKernel()?.dispose();
+
+  /// The display choices may include a different driver before the first
+  /// message. [models] still addresses only the active driver (settings,
+  /// persistence and tool panels must never see a synthetic picker id).
+  KernelChoice? get pickerModels {
+    final current = models;
+    final active = _kernel;
+    final candidate = _pickerKernel;
+    if (_pickerAlternate == null || candidate == null || pickerNeedsTextDraft) {
+      return current;
+    }
+    final alternate = switch (candidate) {
+      final SelectsModel source => source,
+      _ => null,
+    };
+    if (alternate == null) return current;
+    final routes = <KernelOption, String>{};
+    for (final option in alternate.model.options) {
+      final descriptor = candidate.descriptor;
+      routes[KernelOption(
+            '@@kernel/${descriptor.id}/${option.id}',
+            option.label,
+            option.icon,
+            option.description,
+            caution: option.caution,
+            iconBuilder: option.iconBuilder,
+            group:
+                option.group ??
+                (descriptor.discoverInModelPicker
+                    ? KernelOptionGroup(descriptor.id, descriptor.label)
+                    : null),
+          )] =
+          option.id;
+    }
+    if (routes.isEmpty) return current;
+    return KernelChoice(
+      options: [...?current?.options, ...routes.keys],
+      selected:
+          current?.selected ??
+          const KernelOption('@@kernel/none', '', Icons.bolt_rounded, ''),
+      onSelected: (option) {
+        final id = routes[option];
+        if (id == null) {
+          if (current != null && identical(_kernel, active)) {
+            current.onSelected(option);
+          }
+          return;
+        }
+        if (_disposed ||
+            kernelLocked ||
+            pickerNeedsTextDraft ||
+            !identical(_pickerKernel, candidate) ||
+            !alternate.model.options.any((choice) => choice.id == id)) {
+          return;
+        }
+        _replaceKernel(
+          candidate.descriptor,
+          prepared: _takePickerKernel(),
+          modelId: id,
+        );
+      },
+    );
   }
 
   // --- Facets: what the kernel declares ------------------------------------------
@@ -1540,6 +1673,7 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
       ?..removeListener(_reviewChanged)
       ..dispose();
     unawaited(_subscription?.cancel());
+    _dropPickerKernel();
     _kernel.dispose();
     super.dispose();
   }

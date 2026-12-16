@@ -2274,7 +2274,9 @@ class ChatComposerState extends State<ChatComposer>
                           const SizedBox(width: 2),
                         ],
                         // With none to pick, one to set up.
-                        if (model != null || session.health.noModel)
+                        if (model != null ||
+                            session.health.noModel ||
+                            session.offersPickerProviders)
                           SessionModelPicker(
                             session: session,
                             pickerKey: _modelPickerKey,

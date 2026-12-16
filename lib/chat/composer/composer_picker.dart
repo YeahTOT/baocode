@@ -54,6 +54,7 @@ class ComposerPicker extends StatefulWidget {
     this.searchPlaceholder,
     this.footers = const [],
     this.alwaysShowGroups = false,
+    this.onOpened,
   }) : assert(settingsOf == null || submenuOf == null);
 
   final List<KernelOption> options;
@@ -118,6 +119,9 @@ class ComposerPicker extends StatefulWidget {
   /// Shows group headings even when all options share a single group (so a
   /// lone custom upstream such as Antigravity is still named above its models).
   final bool alwaysShowGroups;
+
+  /// Lazy work needed for options not already present in the menu.
+  final VoidCallback? onOpened;
 
   /// Options from which the search shows.
   static const searchFrom = 10;
@@ -443,6 +447,7 @@ class ComposerPickerState extends State<ComposerPicker> {
         if (mounted) _setOpen(false);
       }, onKey: _handleKey);
       _revealSelected();
+      widget.onOpened?.call();
     } else {
       FloatingRegistry.closePopover(this);
     }

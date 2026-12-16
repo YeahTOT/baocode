@@ -37,3 +37,7 @@
 - Run 49757965294 passed Flutter checks and the Windows x64 bundle on 6e354b8. Downloaded and verified inner ZIP SHA-256 `83d1c1115d2da4750f4e75d5a64248ade03cc23429b1a3c4894c797bc24875c8`, archive integrity, and all three bundled Linux daemons (remote version 2.0.13.46-0247ab96b46d).
 - Ran the packaged Linux x64 server in an isolated temporary data directory: protocol 14, process/start and bidirectional process RPC successfully carried initialize, initialized and signed-out account/read to/from official Codex 0.172.0-alpha.2. Tested native Linux stdio separately. No SSH network, account sign-in, or model calls.
 - Added a separate hosted Windows smoke job: run the exact checksummed release EXE with a fresh profile; verify the running executable path and a top-level window. Independently smoke official Codex's signed-out stdio after verifying the published asset digest. Checking a window is not a substitute for the end-to-end GUI/SSH workflow or a speed comparison.
+
+## Windows native smoke and model menu preference
+- Run 49762131929 passed the Windows x64 GUI launch and signed-out native Codex handshake at 6e45a70. No live sign-in, model turn, or SSH network test.
+- Owner asked to pick GPT in the composer model menu like AGY rather than switching Agent manually. Route a new draft to the selected project's official Codex driver; existing native sessions keep their original driver and account. See 2026-12-16-codex-model-picker.md. CI should check the actual composer menu as well as the catalog/turn routing fixture.

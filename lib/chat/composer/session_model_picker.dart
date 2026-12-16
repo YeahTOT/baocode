@@ -132,14 +132,17 @@ class SessionModelPicker extends StatelessWidget {
     listenable: Listenable.merge([
       ?ResumeAfterResetSetting.changes,
       ModelProviders.current,
+      session,
+      session.draft,
     ]),
     builder: (context, _) => _build(context),
   );
 
   Widget _build(BuildContext context) {
-    final model = session.models;
+    final model = session.pickerModels;
     final l10n = context.l10n;
-    if (model == null) {
+    final offersProviders = session.offersPickerProviders;
+    if (model == null && !offersProviders) {
       if (!session.health.noModel) return const SizedBox.shrink();
       return _SetUpPill(
         label: l10n.modelSetUp,
@@ -149,12 +152,39 @@ class SessionModelPicker extends StatelessWidget {
     // Another answering in the picked one's place: its name, cautioned,
     // the picked one a click away.
     final fallback = session.fallbackModel;
-    final picked = model.selected.label;
+    final health = session.pickerProviderHealth;
+    final failed = health?.status == KernelHealthStatus.failed;
+    final needsText = session.pickerNeedsTextDraft;
+    final chooser = KernelOption(
+      '@@kernel/chooser',
+      needsText
+          ? 'Codex · ${l10n.modelsNoImages}'
+          : failed
+          ? 'Codex · ${l10n.modelsRetry}'
+          : health?.status == KernelHealthStatus.starting
+          ? 'Codex · ${l10n.modelsFetchLoading}'
+          : 'Codex · ${l10n.modelsFetch}',
+      Codicons.sparkle,
+      '',
+    );
+    final options = <KernelOption>[
+      ...?model?.options,
+      if (model == null ||
+          needsText ||
+          failed ||
+          health?.status == KernelHealthStatus.starting)
+        chooser,
+    ];
+    final active = session.models?.selected;
+    final picked = active?.label ?? l10n.modelsSearch;
     return ComposerPicker(
       key: pickerKey,
-      options: model.options,
-      selected: model.selected,
-      label: _label(model.selected, model.options, fallback: fallback),
+      options: options,
+      selected: model?.selected ?? chooser,
+      label: active == null
+          ? l10n.modelsSearch
+          : _label(active, options, fallback: fallback),
+      onOpened: offersProviders ? session.discoverPickerModels : null,
       foreground: fallback == null ? null : AppColors.caution,
       // Each its name alone, one line; its maker's logo and its upstream's
       // heading tell the rest.
@@ -165,15 +195,21 @@ class SessionModelPicker extends StatelessWidget {
         ?_autoResetCredits(context, option.id),
       ],
       tooltip: fallback == null
-          ? tooltip
+          ? (failed ? health?.message ?? tooltip : tooltip)
           : l10n.modelsFallbackHint(picked, fallback),
       menuWidth: 260,
       searchPlaceholder: l10n.modelsSearch,
-      alwaysShowGroups: model.options.any(
+      alwaysShowGroups: options.any(
         (option) =>
             option.group != null && option.group!.id != builtinProviderId,
       ),
       footers: [
+        if (active == null && session.health.noModel)
+          (
+            label: l10n.modelSetUp,
+            icon: Icons.add_rounded,
+            onTap: () => unawaited(showModelWelcome(context)),
+          ),
         if (fallback != null)
           (
             label: l10n.modelsFallbackSwitchBack(picked),
@@ -191,7 +227,13 @@ class SessionModelPicker extends StatelessWidget {
       ],
       tapRegionGroupId: tapRegionGroupId,
       focusNode: focusNode,
-      onSelected: model.onSelected,
+      onSelected: (option) {
+        if (option.id == chooser.id) {
+          session.discoverPickerModels();
+        } else {
+          model?.onSelected(option);
+        }
+      },
     );
   }
 }

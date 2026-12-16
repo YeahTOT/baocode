@@ -486,6 +486,7 @@ class KernelDescriptor {
     required this.description,
     required this.create,
     this.catalog,
+    this.discoverInModelPicker = false,
   });
 
   final String id;
@@ -496,6 +497,10 @@ class KernelDescriptor {
 
   /// Its kept sessions, when it keeps any.
   final SessionCatalog? catalog;
+
+  /// Look up this driver's model catalog from the composer's model menu.
+  /// This is only done in a draft before any conversation has started.
+  final bool discoverInModelPicker;
 
   KernelOption get option => KernelOption(id, label, icon, description);
 }

@@ -45,6 +45,7 @@ abstract final class KernelRegistry {
     label: 'Codex (Preview)',
     icon: Icons.data_object_rounded,
     description: 'Official Codex App Server on the project’s host',
+    discoverInModelPicker: true,
     create: (context) {
       final location =
           context.cwd ?? context.resume?.cwd ?? Directory.current.path;
