@@ -15,6 +15,7 @@ import '../../usage/usage_trace.dart';
 import '../antigravity/antigravity_accounts_io.dart';
 import '../antigravity/antigravity_api.dart';
 import '../codex/codex_accounts_io.dart';
+import '../codex/codex_service.dart' show legacyChatGptRouteDisabled;
 import '../codex/codex_api.dart';
 import '../codex/codex_service.dart';
 import '../launch_environment.dart';
@@ -294,6 +295,11 @@ class ModelProxy {
       // API): spoken to there, its effort after its name as ever.
       final requested = parseSuffix(ref?.model ?? '${body['model'] ?? ''}');
       final provider = found.speakingFor(requested.modelName.trim());
+      if (_codex == null &&
+          (found.protocol == ProviderProtocol.codex ||
+              provider.protocol == ProviderProtocol.codex)) {
+        return await _fail(response, 501, legacyChatGptRouteDisabled);
+      }
       if (ref != null) {
         // Agent definitions send effort separately; the picker uses a suffix.
         // Only one the model offers, as the picker would.

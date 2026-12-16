@@ -13,7 +13,6 @@ import '../usage/usage_ledger.dart';
 import '../workspace/editor_launcher.dart';
 import 'antigravity/antigravity_accounts_io.dart';
 import 'antigravity/antigravity_signatures_io.dart';
-import 'codex/codex_accounts_io.dart';
 import 'codex/codex_service.dart';
 import 'image_api.dart';
 import 'image_generation_io.dart';
@@ -25,13 +24,6 @@ import 'provider_accounts_io.dart';
 import 'proxy/model_proxy.dart';
 import 'upstream.dart';
 
-/// The app's ChatGPT (Codex) accounts, over [ModelProviders.current].
-final CodexAccounts _codex = CodexAccounts(
-  providers: () => ModelProviders.current,
-  findProxy: (url) => NetworkProxy.instance.findProxy(url),
-  openBrowser: openExternal,
-);
-
 /// The app's Antigravity accounts, over [ModelProviders.current].
 final AntigravityAccounts _antigravity = AntigravityAccounts(
   providers: () => ModelProviders.current,
@@ -42,7 +34,7 @@ final AntigravityAccounts _antigravity = AntigravityAccounts(
 /// Every provider's accounts, each asked of its own.
 final ProviderAccounts _accounts = ProviderAccounts(
   providers: () => ModelProviders.current,
-  codex: _codex,
+  codex: CodexUnavailable(message: legacyChatGptRouteDisabled),
   antigravity: _antigravity,
 );
 
@@ -54,7 +46,6 @@ final ModelProxy _proxy = ModelProxy(
   key: (id) => ModelProviders.current.key(id),
   onError: (id, error) => ModelProviders.current.reportError(id, error),
   findProxy: (url) => NetworkProxy.instance.findProxy(url),
-  codex: _codex,
   antigravity: _antigravity,
   signatures: FileSignatureStore(
     () => p.join(DataDirectory.current.path, 'cache', 'gemini-signatures'),
@@ -69,7 +60,6 @@ final ModelProxy _proxy = ModelProxy(
 
 /// The app's image generation, over [ModelProviders.current].
 final ImageGenerator _images = ImageGenerator(
-  codex: _codex,
   antigravity: _antigravity,
   key: (id) => ModelProviders.current.key(id),
 );
@@ -86,7 +76,7 @@ Future<List<RemoteModel>> listUpstreamModels(
   String? key,
 ) async {
   if (provider.protocol == ProviderProtocol.codex) {
-    return _codex.listModels(provider);
+    throw const UpstreamException(legacyChatGptRouteDisabled);
   }
   if (provider.protocol == ProviderProtocol.antigravity) {
     return _antigravity.listModels(provider);

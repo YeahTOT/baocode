@@ -155,11 +155,20 @@ class CodexCancelled extends CodexException {
   const CodexCancelled() : super('Sign-in cancelled.');
 }
 
-/// Where there is no machine to sign in from (the web).
+/// The old ChatGPT OAuth proxy is intentionally unavailable in this build.
+const legacyChatGptRouteDisabled =
+    'The legacy ChatGPT route is disabled. Start a Codex chat from the '
+    'model picker instead.';
+
+/// An unavailable account backend, e.g. on the web.
 class CodexUnavailable extends CodexService {
+  CodexUnavailable({this.message = 'Not available on the web.'});
+
+  final String message;
+
   @override
   Future<CodexLogin> login(String providerId) async =>
-      throw const CodexException('Not available on the web.');
+      throw CodexException(message);
 
   @override
   Future<void> refreshUsage(

@@ -20,7 +20,7 @@ on:
       - site/**
       - site-worker/**
   push:
-    branches: [main]
+    branches: [main, feature/codex-direct]
     paths-ignore: *docs
   schedule:
     - cron: '47 18 * * *'
@@ -53,6 +53,11 @@ jobs:
           pub-cache: true
       - run: flutter pub get
       - run: flutter analyze --fatal-infos
+      - name: Codex Direct routing regression
+        if: github.ref == 'refs/heads/feature/codex-direct'
+        run: |
+          python3 tool/test_codex_direct_wiring.py
+          flutter test test/models/codex_direct_wiring_test.dart
       # The files changed alone: many older ones are not formatted yet.
       - name: Format the Dart files changed
         if: github.event_name == 'pull_request'

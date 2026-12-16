@@ -7,6 +7,7 @@ import '../network/network_proxy_io.dart';
 import '../network/tls.dart';
 import 'antigravity/antigravity_accounts_io.dart';
 import 'codex/codex_accounts_io.dart';
+import 'codex/codex_service.dart' show legacyChatGptRouteDisabled;
 import 'image_api.dart';
 import 'model_provider.dart';
 import 'model_runtime.dart' show UpstreamException;
@@ -17,12 +18,12 @@ import 'upstream.dart';
 /// Antigravity Google account.
 class ImageGenerator {
   ImageGenerator({
-    required this.codex,
+    this.codex,
     required this.antigravity,
     required this.key,
   });
 
-  final CodexAccounts codex;
+  final CodexAccounts? codex;
   final AntigravityAccounts antigravity;
 
   /// A provider's key, by its id.
@@ -42,12 +43,17 @@ class ImageGenerator {
     ImageRequest request, {
     String? session,
   }) async {
+    final speaking = provider.speakingFor(model.id);
+    if (codex == null &&
+        (provider.protocol == ProviderProtocol.codex ||
+            speaking.protocol == ProviderProtocol.codex)) {
+      throw const UpstreamException(legacyChatGptRouteDisabled);
+    }
     final route = await NetworkProxy.instance.resolve();
     final client = HttpClient(context: await upstreamSecurityContext())
       ..connectionTimeout = const Duration(seconds: 30)
       ..findProxy = route.findProxy;
     try {
-      final speaking = provider.speakingFor(model.id);
       final images = switch ((speaking.protocol, model.kind)) {
         (ProviderProtocol.codex, _) => await _codex(
           speaking,
@@ -159,6 +165,10 @@ class ImageGenerator {
     ImageRequest request,
     String? session,
   ) async {
+    final codex = this.codex;
+    if (codex == null) {
+      throw const UpstreamException(legacyChatGptRouteDisabled);
+    }
     final endpoints = codex.endpoints;
     final edit = request.references.isNotEmpty;
     final url = edit ? endpoints.imageEdits : endpoints.imageGenerations;

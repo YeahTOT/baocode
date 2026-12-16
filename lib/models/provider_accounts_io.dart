@@ -1,12 +1,11 @@
 import 'antigravity/antigravity_accounts_io.dart';
-import 'codex/codex_accounts_io.dart';
 import 'codex/codex_service.dart';
 import 'codex/codex_usage.dart';
 import 'model_provider.dart';
 import 'model_providers.dart';
 
 /// The accounts of every provider signed in to with them, as one
-/// [CodexService]: ChatGPT's ([CodexAccounts]) and Antigravity's
+/// [CodexService]: ChatGPT and Antigravity's
 /// ([AntigravityAccounts]), each provider's asked of its own.
 class ProviderAccounts extends CodexService {
   ProviderAccounts({
@@ -19,7 +18,7 @@ class ProviderAccounts extends CodexService {
   }
 
   final ModelProviders Function() _providers;
-  final CodexAccounts codex;
+  final CodexService codex;
   final AntigravityAccounts antigravity;
 
   CodexService _of(ProviderProtocol? protocol) =>
