@@ -1,0 +1,8 @@
+# Codex App Server progress
+
+- Scope: Windows x64 and Linux SSH. Phone clients deferred by owner. No main or old-branch work.
+- JSONL transport: failing test observed before implementation; standalone Dart fixture now passes, including Unicode frames and stderr separation. RPC fixture adds out-of-order replies, server errors, approval requests and EOF cleanup. Targeted analyzer passed.
+- Official CLI: isolated Linux `initialize` handshake passed with no login. Authentication, execution, Windows UI and remote end-to-end not yet tested.
+- Next: consume the tested RPC core in the current-main Codex kernel. Cover `initialized`, thread ID/resume, dynamic models, turn failure/interrupt and existing approvals before activating the desktop registry.
+- SSH: current `RemoteClient.start` already supports buffered stdout/stderr/stdin and typed process exit. Prefer that authenticated channel over adding a new SSH protocol method if its reconnect semantics meet the requirements; a lost connection must never replay a turn or approval. Validate against a real disposable SSH project.
+- Flutter SDK bootstrap uses the repository-pinned 3.47.5 tag. Run the adjacent fake-server kernel tests and verify build/test runner availability. Do not claim a Windows installer or SSH sign-in test yet.
