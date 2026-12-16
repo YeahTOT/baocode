@@ -159,3 +159,25 @@ jobs:
           if (-not $codex) { throw 'Official Codex executable missing' }
           python tool/test_codex_native_smoke.py --codex $codex.FullName
           if ($LASTEXITCODE -ne 0) { throw 'Official Codex stdio smoke failed' }
+
+  ssh-native-smoke:
+    name: Linux SSH and official Codex smoke
+    needs: adapter
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.5'
+          cache: true
+      - run: flutter pub get
+      - uses: actions/download-artifact@v5
+        with:
+          name: BaoCode-Codex-Preview-SSH-servers
+          path: build/codex-preview-remote
+      - name: Validate official Codex through the real BaoCode SSH launcher
+        env:
+          BAOCODE_REMOTE_SERVER_DIR: ${{ github.workspace }}/build/codex-preview-remote
+        run: sh tool/codex_ssh_smoke.sh

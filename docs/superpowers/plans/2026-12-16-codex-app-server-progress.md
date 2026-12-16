@@ -41,3 +41,4 @@
 ## Windows native smoke and model menu preference
 - Run 49762131929 passed the Windows x64 GUI launch and signed-out native Codex handshake at 6e45a70. No live sign-in, model turn, or SSH network test.
 - Owner asked to pick GPT in the composer model menu like AGY rather than switching Agent manually. Route a new draft to the selected project's official Codex driver; existing native sessions keep their original driver and account. See 2026-12-16-codex-model-picker.md. CI should check the actual composer menu as well as the catalog/turn routing fixture.
+- Added a hosted true SSH smoke: only a loopback Docker host with fresh key pair, host key pinned before OpenSSH connects, matching compiled daemon, and verified official Linux CLI. Tests the production SshHosts and startProjectCodex path in a project folder containing a space, then signed-out account/read with no login, thread or model calls. Full run pending; reconnect during a live conversation still pending.
