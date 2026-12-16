@@ -10,7 +10,6 @@ import '../kernel_types.dart';
 import 'catalog.dart';
 import 'diff.dart';
 import 'history.dart';
-import 'images.dart';
 import 'native_catalog.dart';
 import 'owned_threads.dart';
 import 'project_runtime.dart';

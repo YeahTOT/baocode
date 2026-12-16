@@ -6,6 +6,7 @@ import 'connection.dart';
 import 'local_host.dart' show codexProviderEnvOverrides;
 import 'rpc.dart';
 import 'ssh_executable.dart';
+import 'ssh_install.dart';
 
 /// Start Codex over the project's existing BaoCode SSH connection. There is
 /// no app-server listener exposed on the network and no local execution
@@ -24,34 +25,49 @@ Future<CodexHostConnection> launchSshCodexHost({
   }
   final cwd = RemoteLocation.pathOf(location);
   final client = await SshHosts.instance[host].ready;
-  if (client.hello?.platform.os != 'linux') {
+  if (client.hello?.platform.os != 'linux' ||
+      client.hello?.platform.arch != 'x64') {
     throw const CodexDirectRpcException('Unsupported Codex SSH project host.');
   }
-  final executable = await verifiedSshCodexExecutable(
-    binary: binary,
-    projectCwd: cwd,
-    run: (command, arguments) async {
-      final cancel = Completer<void>();
-      final timer = Timer(const Duration(seconds: 30), cancel.complete);
-      try {
-        final result = await client.run(
-          command,
-          arguments,
-          cwd: '/',
-          login: false,
-          cancel: cancel.future,
+  Future<String> probe(String command, List<String> arguments) async {
+    final cancel = Completer<void>();
+    final timer = Timer(const Duration(seconds: 30), cancel.complete);
+    try {
+      final result = await client.run(
+        command,
+        arguments,
+        cwd: '/',
+        login: false,
+        cancel: cancel.future,
+      );
+      if (result.exitCode != 0 || result.stdout.length > 4096) {
+        throw const CodexDirectRpcException(
+          'Could not verify the official Codex executable on this SSH host.',
         );
-        if (result.exitCode != 0 || result.stdout.length > 4096) {
-          throw const CodexDirectRpcException(
-            'Could not verify the official Codex executable on this SSH host.',
-          );
-        }
-        return result.stdout;
-      } finally {
-        timer.cancel();
       }
-    },
-  );
+      return result.stdout;
+    } finally {
+      timer.cancel();
+    }
+  }
+
+  String? executable;
+  for (final candidate in [
+    if (client.hello case final info?) managedCodexSshPath(info.home),
+    binary,
+  ]) {
+    try {
+      executable = await verifiedSshCodexExecutable(
+        binary: candidate,
+        projectCwd: cwd,
+        run: probe,
+      );
+      break;
+    } on CodexDirectRpcException {
+      // Try only another checksum-verified binary from the same project host.
+    }
+  }
+  if (executable == null) throw const CodexSshSetupNeeded();
   final process = await client.start('/usr/bin/env', [
     for (final key in codexProviderEnvOverrides) ...['-u', key],
     '--',

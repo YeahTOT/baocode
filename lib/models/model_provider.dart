@@ -48,10 +48,9 @@ enum ProviderProtocol {
   /// a base URL.
   bool get usesAccounts => this == codex || this == antigravity;
 
-  /// Whether an upstream may be switched to it: Antigravity no longer, as
-  /// Google's terms forbid it outside its own tools; those that speak it
-  /// already keep it. Its CLI ([agy]), Google's own tool, may be.
-  bool get selectable => this != antigravity;
+  /// Whether the generic API setup may create this provider. Keep both
+  /// legacy account protocol IDs readable without creating new proxy setups.
+  bool get selectable => this != antigravity && this != codex;
 
   /// Those a model may be spoken to at instead of its upstream's
   /// ([ProviderModel.protocol]): at the same base URL and key, so not

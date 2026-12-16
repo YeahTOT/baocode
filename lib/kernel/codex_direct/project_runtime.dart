@@ -95,6 +95,12 @@ final class CodexProjectRuntime {
         );
       }
       cwd = RemoteLocation.pathOf(location);
+      if (p.posix.equals(cwd, home) || p.posix.isWithin(cwd, home)) {
+        throw const CodexDirectRpcException(
+          'Open a project folder narrower than the SSH home directory to use Codex.',
+        );
+      }
+
       final saved = SshHosts.instance.savedServers()[hostName];
       hostScope = jsonEncode([
         'ssh',

@@ -6,6 +6,7 @@ import '../../kernel/codex_direct/catalog.dart';
 import '../../kernel/codex_direct/device_login.dart';
 import '../../kernel/codex_direct/project_runtime.dart';
 import '../../kernel/codex_direct/rpc.dart';
+import '../../kernel/codex_direct/ssh_install.dart';
 import '../../workspace/editor_launcher.dart';
 
 Future<CodexModelSelection?> showDirectCodexModels(
@@ -30,6 +31,8 @@ class _CodexModelsState extends State<_CodexModels> {
   CodexDeviceChallenge? _challenge;
   String? _error;
   bool _busy = true;
+  bool _needsSshCompanion = false;
+  Completer<void>? _installCancel;
 
   bool get _zh => Localizations.localeOf(context).languageCode == 'zh';
   String _text(String en, String zh) => _zh ? zh : en;
@@ -58,9 +61,31 @@ class _CodexModelsState extends State<_CodexModels> {
       _runtime = runtime;
       final catalog = await runtime.loadModels();
       if (mounted) setState(() => _catalog = catalog);
+    } on CodexSshSetupNeeded {
+      if (mounted) setState(() => _needsSshCompanion = true);
     } on Object catch (error) {
       if (mounted) setState(() => _error = _message(error));
     } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _installSshCompanion() async {
+    if (_busy) return;
+    final cancel = _installCancel = Completer<void>();
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await installCodexOnSshProject(widget.project, cancel: cancel.future);
+      if (!mounted) return;
+      setState(() => _needsSshCompanion = false);
+      await _load();
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = _message(error));
+    } finally {
+      _installCancel = null;
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -107,6 +132,7 @@ class _CodexModelsState extends State<_CodexModels> {
 
   @override
   void dispose() {
+    _installCancel?.complete();
     if (_runtime case final runtime?) {
       unawaited(runtime.close().catchError((Object _) {}));
     }
@@ -128,7 +154,22 @@ class _CodexModelsState extends State<_CodexModels> {
             children: [
               if (_busy) const LinearProgressIndicator(),
               if (_error case final error?) Text(error),
-              if (challenge != null) ...[
+              if (_needsSshCompanion) ...[
+                Text(
+                  _text(
+                    'Install the verified official Codex 0.177.3 on this Linux SSH host. Existing CLIs stay untouched.',
+                    '在当前 Linux SSH 主机安装已校验的官方 Codex 0.177.3，不覆盖现有 CLI。',
+                  ),
+                ),
+                TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => unawaited(_installSshCompanion()),
+                  child: Text(
+                    _text('Install on the selected SSH host', '安装到当前 SSH 主机'),
+                  ),
+                ),
+              ] else if (challenge != null) ...[
                 Text(
                   _text(
                     'Enter this code on the official OpenAI page.',

@@ -24,9 +24,13 @@ BaoCode installation.
 
 ## Linux x64 over SSH
 
-The Windows preview carries the matching BaoCode SSH daemon. The
-Linux project user needs the **official native Codex 0.177.3** Linux x64
-binary (not an npm wrapper or project-local script) at `~/.local/bin/codex`.
+The Windows preview carries the matching BaoCode SSH daemon. In the model
+picker choose **Install on the selected SSH host** when prompted. This
+installs the verified official Linux x64 companion under the SSH user's
+BaoCode data directory without overwriting an existing CLI. It needs
+`curl`, `tar`, and GitHub access on that host. If you instead install
+manually, put the **official native Codex 0.177.3** Linux x64 binary (not an
+npm wrapper or project-local script) at `~/.local/bin/codex`.
 Get the official `codex-x86_64-unknown-linux-musl.tar.gz` from
 [OpenAI Codex 0.177.3](https://github.com/openai/codex/releases/tag/rust-v0.177.3).
 Verify its SHA-256 before unpacking:

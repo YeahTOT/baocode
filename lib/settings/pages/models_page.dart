@@ -269,7 +269,7 @@ class _ModelsSettingsPageState extends State<ModelsSettingsPage> {
           provider: open,
           listModels: widget.listModels,
           testModel: widget.testModel,
-          codex: widget.codex ?? codexService,
+          codex: widget.codex,
           workspace: widget.workspace,
           magpie: _magpie,
           onBack: () => setState(() => _open = null),
@@ -1459,6 +1459,8 @@ class _ProviderSettingsPageState extends State<ProviderSettingsPage> {
   Widget _page(BuildContext context) {
     final l10n = context.l10n;
     final provider = _provider;
+    final disabledLegacyCodex =
+        provider.protocol == ProviderProtocol.codex && widget.codex == null;
     return SettingsColumn(
       children: [
         Align(
@@ -1480,7 +1482,15 @@ class _ProviderSettingsPageState extends State<ProviderSettingsPage> {
             onModels: _mergeAgyModels,
           ),
         ],
-        if (provider.protocol.usesAccounts) ...[
+        if (disabledLegacyCodex) ...[
+          const SizedBox(height: 16),
+          Text(
+            Localizations.localeOf(context).languageCode == 'zh'
+                ? '旧版 ChatGPT 反代已停用。请从新对话的模型列表添加官方 Codex 模型。'
+                : legacyChatGptRouteDisabled,
+          ),
+        ],
+        if (provider.protocol.usesAccounts && !disabledLegacyCodex) ...[
           const SizedBox(height: 16),
           ListenableBuilder(
             listenable: _codex,
@@ -1862,7 +1872,10 @@ class _ProviderSettingsPageState extends State<ProviderSettingsPage> {
             for (final value in ProviderProtocol.values)
               IdeMenuAction(
                 ModelsSettingsPage.protocolName(context, value),
-                enabled: value.selectable || value == provider.protocol,
+                enabled:
+                    value.selectable ||
+                    (value == provider.protocol &&
+                        value != ProviderProtocol.codex),
                 checked: value == provider.protocol,
                 onSelected: () => unawaited(_setProtocol(value)),
               ),

@@ -442,8 +442,9 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
     CodexModelTuning? tuning,
   }) {
     if (!canPickDirectCodex ||
-        (draft.images.isNotEmpty && tuning?.images != true))
+        (draft.images.isNotEmpty && tuning?.images != true)) {
       return false;
+    }
     if (_kernel case final CodexDirectKernel direct) {
       direct.pickModel(picked, tuning: tuning);
     } else {
@@ -610,8 +611,9 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
 
   String? directCodexImageIssue(List<ImageAttachment> images) {
     if (!onDirectCodex || images.isEmpty) return null;
-    if (!acceptsImages)
+    if (!acceptsImages) {
       return 'This official Codex model does not accept images.';
+    }
     return codexImageIssue([
       for (final image in images)
         (bytes: image.bytes, mediaType: image.mediaType),

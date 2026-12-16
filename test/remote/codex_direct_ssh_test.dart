@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:bao_remote/client.dart' show SshAuth, SshServer;
 import 'package:baocode/kernel/codex_direct/catalog.dart';
 import 'package:baocode/kernel/codex_direct/project_runtime.dart';
+import 'package:baocode/kernel/codex_direct/ssh_install.dart';
 import 'package:baocode/models/secret_store.dart';
 import 'package:baocode/remote/ssh_host.dart';
 import 'package:baocode/remote/ssh_passwords.dart';
@@ -47,11 +48,16 @@ void main() {
         SshHosts.instance = saved;
         await hosts.closeAll();
       });
-      final runtime = await CodexProjectRuntime.open(
+      Future<CodexProjectRuntime> open() => CodexProjectRuntime.open(
         'ssh://codex-fixture/home/tester/codex project',
         onEvent: (_) {},
         onServerRequest: (_) => fail('Unexpected signed-out server request.'),
       );
+      await expectLater(open(), throwsA(isA<CodexSshSetupNeeded>()));
+      await installCodexOnSshProject(
+        'ssh://codex-fixture/home/tester/codex project',
+      );
+      final runtime = await open();
       addTearDown(runtime.close);
       expect(runtime.cwd, '/home/tester/codex project');
       final catalog = await runtime.loadModels();

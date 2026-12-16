@@ -10,21 +10,15 @@ cleanup() {
 }
 trap cleanup EXIT
 binary="$(realpath "$1")"
-archive=codex-x86_64-unknown-linux-musl.tar.gz
-curl -fsSL --retry 2 "https://github.com/openai/codex/releases/download/rust-v0.177.3/$archive" -o "$fixture/$archive"
-(cd "$fixture" && echo "bd983f2a0525cef736287e86eccc741b51867252eea891ecc2967ad6c83e191a  $archive" | sha256sum -c)
-tar -xzf "$fixture/$archive" -C "$fixture"
-rm "$fixture/$archive"
 ssh-keygen -q -t ed25519 -N '' -f "$fixture/key"
 cat > "$fixture/Dockerfile" <<'DOCKER'
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends openssh-server ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-server ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* && mkdir -p /run/sshd \
-    && useradd -m -s /bin/bash tester && mkdir -p /home/tester/.ssh /home/tester/.local/bin '/home/tester/codex project' \
+    && useradd -m -s /bin/bash tester && mkdir -p /home/tester/.ssh '/home/tester/codex project' \
     && chmod 700 /home/tester/.ssh && rm -f /etc/ssh/ssh_host_*
 COPY key.pub /home/tester/.ssh/authorized_keys
-COPY codex-x86_64-unknown-linux-musl /home/tester/.local/bin/codex
-RUN chmod 600 /home/tester/.ssh/authorized_keys && chmod 755 /home/tester/.local/bin/codex \
+RUN chmod 600 /home/tester/.ssh/authorized_keys \
     && chown -R tester:tester /home/tester
 CMD ["/bin/sh","-c","ssh-keygen -A && exec /usr/sbin/sshd -De -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o PermitRootLogin=no"]
 DOCKER
