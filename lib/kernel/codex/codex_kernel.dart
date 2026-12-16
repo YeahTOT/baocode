@@ -7,6 +7,7 @@ import '../../chat/chat_models.dart';
 import '../agent_kernel.dart';
 import '../kernel_event.dart';
 import '../kernel_types.dart';
+import 'codex_discovery.dart';
 import 'codex_rpc.dart';
 import 'codex_session.dart';
 import 'codex_transport.dart';
@@ -23,20 +24,43 @@ class CodexKernel
         SelectsMode,
         ProvidesCommands,
         ReportsContext,
-        RewindsConversation,
-        AcceptsImages {
+        RewindsConversation {
   CodexKernel(
     this.descriptor,
     CodexTransport transport, {
     KernelContext context = const KernelContext(),
-  }) {
-    _rpc = CodexRpc(transport);
-    _session = CodexSession(
-      _rpc,
+  }) : _launch = null,
+       _cwd = null,
+       _resume = null,
+       _preferredModel = null {
+    _bind(
+      transport,
       cwd: context.cwd ?? context.resume?.cwd,
       resumeId: context.resume?.id,
     );
-    _subscription = _rpc.events.listen(
+  }
+
+  CodexKernel.preview(
+    this.descriptor,
+    KernelContext context, {
+    required String cwd,
+    required Future<CodexTransport> Function() start,
+  }) : _launch = start,
+       _cwd = cwd,
+       _resume = context.resume?.id,
+       _preferredModel = context.settings[KernelChoiceKind.model.name],
+       _health = KernelHealth.idle;
+
+  final Future<CodexTransport> Function()? _launch;
+  final String? _cwd;
+  final String? _resume;
+  final String? _preferredModel;
+  Future<bool>? _connecting;
+
+  void _bind(CodexTransport transport, {String? cwd, String? resumeId}) {
+    final rpc = _rpc = CodexRpc(transport);
+    _session = CodexSession(rpc, cwd: cwd, resumeId: resumeId);
+    _subscription = rpc.events.listen(
       _receive,
       onDone: () => _fail('Codex App Server disconnected. Reopen the chat.'),
     );
@@ -44,9 +68,71 @@ class CodexKernel
 
   @override
   final KernelDescriptor descriptor;
-  late final CodexRpc _rpc;
-  late final CodexSession _session;
-  late final StreamSubscription<Map<String, Object?>> _subscription;
+  CodexRpc? _rpc;
+  CodexSession? _session;
+  StreamSubscription<Map<String, Object?>>? _subscription;
+
+  @override
+  late final LocalChoice model = LocalChoice(
+    _launch == null ? _models : const [],
+    onChanged: (_) => emitInfoChanged(),
+  );
+
+  Future<bool> _connect() => _connecting ??= _launchAndDiscover();
+
+  Future<bool> _launchAndDiscover() async {
+    final launch = _launch;
+    if (launch == null) return true;
+    if (_disposed) return false;
+    _health = const KernelHealth(KernelHealthStatus.starting);
+    emitInfoChanged();
+    try {
+      final transport = await launch();
+      if (_disposed) {
+        // Consume buffered process output even if startup finished after
+        // leaving the chat.
+        CodexRpc(transport).close();
+        return false;
+      }
+      _bind(transport, cwd: _cwd, resumeId: _resume);
+      await _session!.initialize();
+      final discovery = CodexDiscovery(_rpc!);
+      final account = await discovery.account();
+      if (_disposed || _health.status == KernelHealthStatus.failed)
+        return false;
+      if (account.kind != CodexAccountKind.chatgpt) {
+        _fail(
+          'Sign in with ChatGPT in the official Codex CLI on this project’s host, then reopen the chat.',
+        );
+        return false;
+      }
+      final models = await discovery.models();
+      if (_disposed || _health.status == KernelHealthStatus.failed)
+        return false;
+      model.options = [
+        for (final entry in models)
+          KernelOption(
+            entry.id,
+            entry.label,
+            Icons.bolt_rounded,
+            entry.description,
+          ),
+      ];
+      final preferred = _preferredModel;
+      model.reported = model.options.any((choice) => choice.id == preferred)
+          ? preferred
+          : models.where((entry) => entry.isDefault).firstOrNull?.id;
+      _health = KernelHealth.ready;
+      emitInfoChanged();
+      return true;
+    } on Object {
+      _fail(
+        'Could not connect to Codex App Server on this project’s host. '
+        'Check that the official Codex CLI is installed there.',
+      );
+      return false;
+    }
+  }
 
   @override
   late final KernelChoiceSource model = LocalChoice(
@@ -65,13 +151,15 @@ class CodexKernel
   KernelHealth _health = KernelHealth.ready;
 
   @override
-  String? get sessionId => _session.threadId;
+  String? get sessionId => _session?.threadId;
 
   @override
   Future<void> get stopped => Future.value();
 
   @override
-  void prepare() {}
+  void prepare() {
+    if (_launch != null) unawaited(_connect());
+  }
 
   @override
   void release() {}
@@ -130,7 +218,7 @@ class CodexKernel
   @override
   int get contextWindow => 272000;
 
-  String? get _threadId => _session.threadId;
+  String? get _threadId => sessionId;
   bool _cancelRequested = false;
   bool _interruptSent = false;
   bool _disposed = false;
@@ -189,7 +277,14 @@ class CodexKernel
 
   Future<void> _start(KernelTurn turn) async {
     try {
-      await _session.openThread(model.selected);
+      if (_launch != null && !await _connect()) return;
+      if (_disposed || _turn != turn.id) return;
+      if (_cancelRequested) {
+        _endTurn(turn.id, interrupted: true);
+        return;
+      }
+      final session = _session!;
+      await session.openThread(model.selected);
       if (_disposed || _turn != turn.id) return;
       if (_cancelRequested) {
         _endTurn(turn.id, interrupted: true);
@@ -197,12 +292,12 @@ class CodexKernel
       }
       emitInfoChanged();
       final readOnly = mode.selected == 'ask';
-      final serverTurn = await _session.startTurn({
+      final serverTurn = await session.startTurn({
         'input': [
           {'type': 'text', 'text': turn.text},
           for (final note in turn.notes) {'type': 'text', 'text': note},
         ],
-        'model': model.selected,
+        if (model.selected case final selected?) 'model': selected,
         'approvalPolicy': readOnly ? 'never' : 'on-request',
         'sandboxPolicy': {'type': readOnly ? 'readOnly' : 'workspaceWrite'},
       });
@@ -216,7 +311,7 @@ class CodexKernel
     } on Object {
       if (_disposed || _health.status == KernelHealthStatus.failed) return;
       _fail(
-        _session.turnOutcomeUnknown
+        _session?.turnOutcomeUnknown == true
             ? 'Codex did not confirm the turn. Reopen the chat to check '
                   'its state before sending again.'
             : 'Could not open the Codex thread. Reopen the chat.',
@@ -236,7 +331,7 @@ class CodexKernel
     }
     _interruptSent = true;
     try {
-      await _rpc.request('turn/interrupt', {
+      await _rpc!.request('turn/interrupt', {
         'threadId': threadId,
         'turnId': serverTurn,
       });
@@ -281,7 +376,7 @@ class CodexKernel
       _ => 'decline',
     };
     try {
-      _rpc.answer(rpcId, {'decision': decision});
+      _rpc!.answer(rpcId, {'decision': decision});
       emit(InteractionResolved(nextSeq, requestId));
     } on Object {
       emit(InteractionResolved(nextSeq, requestId));
@@ -303,10 +398,11 @@ class CodexKernel
     required int turns,
     String? lastSeen,
   }) async {
-    if (_turn != null || _disposed || _session.turnOutcomeUnknown) return false;
+    if (_turn != null || _disposed || _session?.turnOutcomeUnknown == true)
+      return false;
     if (_threadId case final threadId? when turns > 0) {
       try {
-        await _rpc.request('thread/rollback', {
+        await _rpc!.request('thread/rollback', {
           'threadId': threadId,
           'numTurns': turns,
         });
@@ -323,8 +419,8 @@ class CodexKernel
   void dispose() {
     _disposed = true;
     _interruptDeadline?.cancel();
-    unawaited(_subscription.cancel());
-    _session.close();
+    unawaited(_subscription?.cancel());
+    _session?.close();
     closeEvents();
   }
 

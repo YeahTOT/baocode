@@ -24,4 +24,5 @@ jobs:
       - run: dart tool/test_codex_rpc.dart
       - run: dart tool/test_codex_session.dart
       - run: dart tool/test_codex_streams.dart
-      - run: flutter test test/kernel_test.dart --plain-name 'Codex adapter'
+      - run: dart tool/test_codex_discovery.dart
+      - run: flutter test test/kernel_test.dart --dart-define=BAOCODE_CODEX_PREVIEW=true --plain-name 'Codex adapter'

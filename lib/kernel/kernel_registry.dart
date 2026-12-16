@@ -1,8 +1,13 @@
 import 'package:flutter/material.dart';
 
+import 'dart:io';
+
 import 'agent_kernel.dart';
 import 'claude_code/claude_code_kernel.dart';
+import 'codex/codex_kernel.dart';
 import '../remote/remote_claude.dart';
+import '../remote/remote_codex.dart';
+import '../remote/remote_location.dart';
 
 /// The kernels the user can pick from. Another kernel is an adapter and a
 /// line here.
@@ -35,7 +40,27 @@ abstract final class KernelRegistry {
     catalog: const ClaudeCatalog(),
   );
 
-  static List<KernelDescriptor> _all = [claudeCode];
+  static final KernelDescriptor codex = KernelDescriptor(
+    id: 'codex',
+    label: 'Codex (Preview)',
+    icon: Icons.data_object_rounded,
+    description: 'Official Codex App Server on the project’s host',
+    create: (context) {
+      final location =
+          context.cwd ?? context.resume?.cwd ?? Directory.current.path;
+      return CodexKernel.preview(
+        codex,
+        context,
+        cwd: RemoteLocation.pathOf(location),
+        start: () => startProjectCodex(location),
+      );
+    },
+  );
+
+  static List<KernelDescriptor> _all = [
+    claudeCode,
+    if (const bool.fromEnvironment('BAOCODE_CODEX_PREVIEW')) codex,
+  ];
 
   static List<KernelDescriptor> get all => _all;
 

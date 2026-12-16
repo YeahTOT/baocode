@@ -15,3 +15,9 @@
 ## Project-host transport
 - The local and SSH process paths share one JSONL codec. Tested one-byte chunks across multibyte UTF-8, stderr isolation, permanent remote loss, and exactly one attempted write for an unacknowledged RPC. Added a project-host launcher using the existing authenticated SSH client and stdio only; it is not activated in the registry.
 - Next: validate Flutter kernel and host routing in CI, then connect the launcher to a lazy-starting desktop kernel and validate discovery/account/login before enabling the registry. Real SSH reconnect/host auth and Windows package remain unverified.
+
+## Opt-in desktop preview
+- Baseline GitHub Actions run 49741670962 passed pinned Flutter dependency setup and the Codex adapter group.
+- The new build flag `--dart-define=BAOCODE_CODEX_PREVIEW=true` exposes the preview without changing default builds. It starts once on the project host, checks for an existing official ChatGPT sign-in without refreshing or copying tokens, and reads the paginated model catalog. It refuses API-key and other account routes rather than silently spending on them.
+- A pure Dart fixture covers discovery pagination, hidden/duplicate models, signed-out versus ChatGPT identity, and quota shape. Quota is not yet surfaced in the UI. Images are not advertised until the path is implemented.
+- Added Flutter tests for opt-in registry, lazy initialization, host-supplied models and account mismatch. Windows packaging, device-code onboarding, live SSH login, effort, images and historical paging are still outstanding.

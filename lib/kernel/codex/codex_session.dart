@@ -8,6 +8,7 @@ final class CodexSession {
   final String? cwd;
   final String? resumeId;
   String? _threadId;
+  Future<void>? _initializing;
   Future<String>? _opening;
   bool _turnOutcomeUnknown = false;
 
@@ -16,11 +17,17 @@ final class CodexSession {
 
   Future<String> openThread(String? model) => _opening ??= _open(model);
 
-  Future<String> _open(String? model) async {
+  Future<void> initialize() => _initializing ??= _initialize();
+
+  Future<void> _initialize() async {
     await _rpc.request('initialize', {
       'clientInfo': {'name': 'baocode', 'version': '1.0.0'},
     });
     _rpc.notify('initialized');
+  }
+
+  Future<String> _open(String? model) async {
+    await initialize();
     final result = await _rpc.request(
       resumeId == null ? 'thread/start' : 'thread/resume',
       {

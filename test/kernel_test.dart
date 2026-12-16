@@ -35,6 +35,7 @@ import 'package:baocode/kernel/codex/codex_transport.dart';
 import 'package:baocode/kernel/commit_attribution.dart';
 import 'package:baocode/kernel/extension_switches.dart';
 import 'package:baocode/kernel/kernel_event.dart';
+import 'package:baocode/kernel/kernel_registry.dart';
 import 'package:baocode/kernel/kernel_types.dart';
 import 'package:baocode/kernel/mock/mock_kernels.dart';
 import 'package:baocode/kernel/queued_messages.dart';
@@ -9131,6 +9132,72 @@ exec /usr/bin/env "\$@"
       expect(notice.kind, NoticeKind.error);
     });
 
+    test('registry offers Codex only in opt-in builds', () {
+      const enabled = bool.fromEnvironment('BAOCODE_CODEX_PREVIEW');
+      final descriptors = KernelRegistry.all.where(
+        (kernel) => kernel.id == 'codex',
+      );
+      expect(descriptors.length, enabled ? 1 : 0);
+      if (enabled) {
+        final live = descriptors.single.create(const KernelContext());
+        addTearDown(live.dispose);
+        expect(live.health.status, KernelHealthStatus.idle);
+      }
+    });
+
+    test('preview launches lazily and uses the models of its host', () async {
+      final fixture = _FakeServer();
+      var launches = 0;
+      final live = CodexKernel.preview(
+        MockKernels.codex,
+        const KernelContext(cwd: '/project'),
+        cwd: '/project',
+        start: () async {
+          launches++;
+          return fixture;
+        },
+      );
+      addTearDown(live.dispose);
+      expect(launches, 0);
+      expect(live.model.options, isEmpty);
+      live.prepare();
+      live.prepare();
+      await pumpEventQueue();
+      expect(launches, 1);
+      expect(live.model.options.single.id, 'host-model');
+      expect(fixture.written.map((f) => f['method']), [
+        'initialize',
+        'initialized',
+        'account/read',
+        'model/list',
+      ]);
+      live.send(const KernelTurn(id: 'preview', text: 'hi'));
+      await pumpEventQueue();
+      final thread = fixture.written.firstWhere(
+        (f) => f['method'] == 'thread/start',
+      );
+      expect(thread['params'], {'model': 'host-model', 'cwd': '/project'});
+    });
+
+    test('preview does not create a thread with an API key account', () async {
+      final fixture = _FakeServer(accountType: 'apiKey');
+      final live = CodexKernel.preview(
+        MockKernels.codex,
+        const KernelContext(cwd: '/project'),
+        cwd: '/project',
+        start: () async => fixture,
+      );
+      addTearDown(live.dispose);
+      live.send(const KernelTurn(id: 'preview', text: 'hi'));
+      await pumpEventQueue();
+      expect(live.health.status, KernelHealthStatus.failed);
+      expect(fixture.written.map((f) => f['method']), [
+        'initialize',
+        'initialized',
+        'account/read',
+      ]);
+    });
+
     test('declares no background tasks and no undo', () {
       expect(kernel, isNot(isA<RunsBackgroundTasks>()));
       expect(kernel, isNot(isA<RevertsChanges>()));
@@ -9141,6 +9208,8 @@ exec /usr/bin/env "\$@"
 
 /// Answers Codex requests the way the app server does.
 class _FakeServer implements CodexTransport {
+  _FakeServer({this.accountType = 'chatgpt'});
+  final String accountType;
   final StreamController<Map<String, Object?>> _out =
       StreamController.broadcast(sync: true);
   final List<Map<String, Object?>> written = [];
@@ -9155,6 +9224,15 @@ class _FakeServer implements CodexTransport {
     written.add(message);
     if (!message.containsKey('id')) return;
     final result = switch (message['method']) {
+      'account/read' => {
+        'account': {'type': accountType},
+        'requiresOpenaiAuth': true,
+      },
+      'model/list' => {
+        'data': [
+          {'model': 'host-model', 'isDefault': true},
+        ],
+      },
       'thread/start' => {
         'thread': {'id': 'th'},
       },
