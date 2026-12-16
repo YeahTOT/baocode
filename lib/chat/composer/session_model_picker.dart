@@ -207,16 +207,38 @@ class SessionModelPicker extends StatelessWidget {
         onTap: () => unawaited(showModelWelcome(context)),
       );
     }
-    // Another answering in the picked one's place: its name, cautioned,
-    // the picked one a click away.
-    final fallback = session.fallbackModel;
+    bool isLegacyProxy(KernelOption option) =>
+        ModelProviders.current
+            .provider(parseModelRef(option.id)?.provider)
+            ?.protocol ==
+        ProviderProtocol.codex;
+    final legacy = isLegacyProxy(model.selected);
+    final disabledLabel = Localizations.localeOf(context).languageCode == 'zh'
+        ? '旧版 ChatGPT 反代已停用'
+        : 'Legacy ChatGPT proxy disabled';
+    final options = [
+      for (final option in model.options)
+        if (!isLegacyProxy(option)) option,
+      ?codex,
+    ];
+    if (options.isEmpty) {
+      return _SetUpPill(
+        label: disabledLabel,
+        onTap: () => unawaited(showModelWelcome(context)),
+      );
+    }
+    // A saved legacy selection remains identifiable, not selectable. Do
+    // not silently choose the first API model in its place.
+    final fallback = legacy ? null : session.fallbackModel;
     final picked = model.selected.label;
     return ComposerPicker(
       key: pickerKey,
-      options: [...model.options, ?codex],
+      options: options,
       selected: model.selected,
-      label: _label(model.selected, model.options, fallback: fallback),
-      foreground: fallback == null ? null : AppColors.caution,
+      label: legacy
+          ? disabledLabel
+          : _label(model.selected, options, fallback: fallback),
+      foreground: legacy || fallback != null ? AppColors.caution : null,
       // Each its name alone, one line; its maker's logo and its upstream's
       // heading tell the rest.
       describes: false,
@@ -232,7 +254,7 @@ class SessionModelPicker extends StatelessWidget {
           : l10n.modelsFallbackHint(picked, fallback),
       menuWidth: 260,
       searchPlaceholder: l10n.modelsSearch,
-      alwaysShowGroups: model.options.any(
+      alwaysShowGroups: options.any(
         (option) =>
             option.group != null && option.group!.id != builtinProviderId,
       ),

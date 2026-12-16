@@ -10,6 +10,7 @@ import '../kernel_types.dart';
 import 'catalog.dart';
 import 'diff.dart';
 import 'history.dart';
+import 'idle_release.dart';
 import 'interactions.dart';
 import 'native_catalog.dart';
 import 'owned_threads.dart';
@@ -107,6 +108,17 @@ final class CodexDirectKernel
   String? _thread;
   String? _clientTurn;
   String? _nativeTurn;
+  late final _idle = CodexIdleRelease(
+    canRelease: () =>
+        _runtime != null &&
+        _clientTurn == null &&
+        _opening == null &&
+        _readingHistory == null &&
+        _usageReading == null &&
+        _accountTag != null &&
+        _thread != null,
+    release: _reset,
+  );
   final _seen = <String>{};
   final _offsets = <String, int>{};
   final _approvals = <String, Object>{};
@@ -217,6 +229,7 @@ final class CodexDirectKernel
 
   @override
   void prepare() {
+    _idle.show();
     if (restored != null && !_initialHistoryRead) unawaited(loadEarlier());
   }
 
@@ -239,6 +252,7 @@ final class CodexDirectKernel
     return _readingHistory ??= _readHistory().whenComplete(() {
       _readingHistory = null;
       _initialHistoryRead = true;
+      _idle.reconsider();
       if (!_disposed) emitInfoChanged();
     });
   }
@@ -336,13 +350,14 @@ final class CodexDirectKernel
   }
 
   @override
-  void release() {}
+  void release() => _idle.hide();
 
   @override
   void send(KernelTurn turn) {
     if (_disposed || _clientTurn != null || !_seen.add(turn.id)) return;
     if (_seen.length > 256) _seen.remove(_seen.first);
     _clientTurn = turn.id;
+    _idle.reconsider();
     _nativeTurn = null;
     _cancelRequested = false;
     emit(TurnStarted(nextSeq, turn.id));
@@ -446,6 +461,12 @@ final class CodexDirectKernel
     }
     var runtime = _runtime;
     if (runtime == null) {
+      await _closing;
+      if (_disposed) {
+        throw const CodexDirectRpcException(
+          'The Codex conversation was closed.',
+        );
+      }
       health = const KernelHealth(KernelHealthStatus.starting);
       emitInfoChanged();
       runtime = await CodexProjectRuntime.open(
@@ -931,6 +952,7 @@ final class CodexDirectKernel
     _commands.clear();
     _clientTurn = null;
     _nativeTurn = null;
+    _idle.reconsider();
     emit(TurnEnded(nextSeq, id, interrupted: interrupted));
   }
 
@@ -961,6 +983,7 @@ final class CodexDirectKernel
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _idle.dispose();
     _reset();
     closeEvents();
   }
