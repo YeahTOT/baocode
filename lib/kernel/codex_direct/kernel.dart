@@ -3,16 +3,20 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../chat/chat_models.dart';
+import '../../remote/remote_location.dart';
 import '../agent_kernel.dart';
 import '../kernel_event.dart';
 import '../kernel_types.dart';
 import 'catalog.dart';
+import 'diff.dart';
 import 'history.dart';
 import 'native_catalog.dart';
 import 'owned_threads.dart';
 import 'project_runtime.dart';
+import 'route.dart';
 import 'rpc.dart';
 import 'session.dart';
+import 'usage.dart';
 
 const codexDirectKernelId = 'codex-direct';
 
@@ -47,7 +51,12 @@ final nativeCodexHistoryDescriptor = KernelDescriptor(
 
 final class CodexDirectKernel
     with KernelEventSource
-    implements AgentKernel, SelectsModel, LoadsHistory {
+    implements
+        AgentKernel,
+        SelectsModel,
+        LoadsHistory,
+        ReportsContext,
+        ReportsUsage {
   CodexDirectKernel(this._context, this._picked, {this.restored})
     : _thread = restored?.id;
 
@@ -74,6 +83,81 @@ final class CodexDirectKernel
   final _seen = <String>{};
   final _offsets = <String, int>{};
   final _approvals = <String, Object>{};
+  final _patchItems = <String>{};
+  List<CodexFilePatch> _patches = const [];
+  final _commands = <String, (String, String)>{};
+  List<RateLimitWindow> _limits = const [];
+  Future<void>? _usageReading;
+  DateTime? _lastUsageRead;
+
+  @override
+  int contextWindow = 0;
+
+  @override
+  List<RateLimitWindow> get accountLimits => _limits;
+
+  @override
+  String? get usageAccount => null;
+
+  @override
+  Future<void> refreshUsage({bool force = false}) {
+    final runtime = _runtime;
+    if (runtime == null || _disposed) return Future.value();
+    final last = _lastUsageRead;
+    if (!force &&
+        last != null &&
+        DateTime.now().difference(last) < const Duration(minutes: 1)) {
+      return Future.value();
+    }
+    return _usageReading ??= _refreshUsage(runtime)
+        .whenComplete(() => _usageReading = null);
+  }
+
+  Future<void> _refreshUsage(CodexProjectRuntime runtime) async {
+    emit(
+      StatsReported(
+        nextSeq,
+        UsageStats(limits: _limits, limitsState: LimitsState.checking),
+      ),
+    );
+    try {
+      final rpc = runtime.connection.rpc;
+      await requireStockCodexRoute(rpc, runtime.cwd);
+      await _verifyOwner(runtime, _accountTag, allowUnknown: false);
+      final usage = await rpc.request('account/rateLimits/read', {});
+      if (_disposed || !identical(_runtime, runtime)) return;
+      _limits = [
+        for (final window in parseCodexRateLimits(usage))
+          RateLimitWindow(
+            window.label,
+            window.fraction,
+            resetsAt: window.resetsAt,
+          ),
+      ];
+      _lastUsageRead = DateTime.now();
+      emit(
+        StatsReported(
+          nextSeq,
+          UsageStats(
+            limits: _limits,
+            limitsState: _limits.isEmpty
+                ? LimitsState.unavailable
+                : LimitsState.idle,
+          ),
+        ),
+      );
+    } on Object {
+      if (!_disposed && identical(_runtime, runtime)) {
+        _limits = const [];
+        emit(
+          StatsReported(
+            nextSeq,
+            const UsageStats(limitsState: LimitsState.unavailable),
+          ),
+        );
+      }
+    }
+  }
 
   @override
   KernelDescriptor get descriptor => restored == null
@@ -382,6 +466,94 @@ final class CodexDirectKernel
     }
   }
 
+  void _showDiff(String diff) {
+    final runtime = _runtime;
+    final clientTurn = _clientTurn;
+    if (runtime == null || clientTurn == null) return;
+    final paths = RemoteLocation.pathsOf(runtime.location);
+    _patches = parseCodexDiff(diff);
+    final live = <String>{};
+    for (final patch in _patches) {
+      final absolute = paths.join(runtime.cwd, patch.path);
+      if (!paths.isWithin(runtime.cwd, absolute)) continue;
+      final key = 'codex-diff:$clientTurn:${patch.path}';
+      live.add(key);
+      emit(
+        ItemUpserted(
+          nextSeq,
+          key,
+          CodeDiffItem(
+            fileName: paths.basename(absolute),
+            directory: paths.dirname(absolute),
+            lines: [
+              for (final line in patch.lines)
+                DiffLine(
+                  switch (line.kind) {
+                    CodexDiffKind.context => DiffLineType.context,
+                    CodexDiffKind.added => DiffLineType.added,
+                    CodexDiffKind.removed => DiffLineType.removed,
+                  },
+                  line.number,
+                  line.text,
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+    for (final old in _patchItems.difference(live)) {
+      emit(ItemRemoved(nextSeq, old));
+    }
+    _patchItems
+      ..clear()
+      ..addAll(live);
+  }
+
+  void _reportPatches() {
+    final runtime = _runtime;
+    if (runtime == null) return;
+    final paths = RemoteLocation.pathsOf(runtime.location);
+    for (final patch in _patches) {
+      final absolute = paths.join(runtime.cwd, patch.path);
+      if (!paths.isWithin(runtime.cwd, absolute)) continue;
+      emit(
+        FileEdited(
+          nextSeq,
+          FileChange(
+            path: absolute,
+            added: patch.added,
+            removed: patch.removed,
+            tracked: false,
+            kind: switch (patch.kind) {
+              CodexChangeKind.created => FileChangeKind.added,
+              CodexChangeKind.modified => FileChangeKind.modified,
+              CodexChangeKind.deleted => FileChangeKind.deleted,
+            },
+          ),
+          turnId: _clientTurn,
+        ),
+      );
+    }
+  }
+
+  String _tail(String text) =>
+      text.length > 8192 ? text.substring(text.length - 8192) : text;
+
+  void _command(
+    String id,
+    String command,
+    String output,
+    CommandStatus status,
+  ) {
+    emit(
+      ItemUpserted(
+        nextSeq,
+        'codex-command:$id',
+        TerminalItem(command: command, output: _tail(output), status: status),
+      ),
+    );
+  }
+
   void _event(Map<String, Object?> event) {
     if (_disposed || _clientTurn == null || _thread == null) return;
     final params = event['params'];
@@ -412,6 +584,50 @@ final class CodexDirectKernel
           _offsets[key] = offset + delta.length;
           emit(TextDelta(nextSeq, key, offset, delta));
         }
+      case 'turn/diff/updated':
+        if (params case {'turnId': final String id, 'diff': final String diff}
+            when id == _nativeTurn) {
+          _showDiff(diff);
+        }
+      case 'thread/tokenUsage/updated':
+        if (parseCodexContext(params['tokenUsage']) case final snapshot?
+            when params['turnId'] == _nativeTurn) {
+          contextWindow = snapshot.window;
+          emit(
+            UsageReported(
+              nextSeq,
+              ContextUsage(window: snapshot.window, used: snapshot.used),
+            ),
+          );
+        }
+      case 'item/started':
+        if (params
+            case {
+              'turnId': final String turn,
+              'item': {
+                'type': 'commandExecution',
+                'id': final String id,
+                'command': final String command,
+              },
+            }
+            when turn == _nativeTurn && _commands.length < 64) {
+          _commands[id] = (command, '');
+          _command(id, command, '', CommandStatus.running);
+        }
+      case 'item/commandExecution/outputDelta':
+        if (params
+            case {
+              'turnId': final String turn,
+              'itemId': final String id,
+              'delta': final String delta,
+            }
+            when turn == _nativeTurn) {
+          if (_commands[id] case (final command, final previous)) {
+            final output = _tail(previous + delta);
+            _commands[id] = (command, output);
+            _command(id, command, output, CommandStatus.running);
+          }
+        }
       case 'item/completed':
         if (params
             case {
@@ -430,11 +646,37 @@ final class CodexDirectKernel
             emit(ItemUpserted(nextSeq, key, AssistantTextItem(text)));
           }
         }
+        if (params
+            case {
+              'turnId': final String turn,
+              'item': {
+                'type': 'commandExecution',
+                'id': final String id,
+                'command': final String command,
+                'status': final String status,
+              },
+            }
+            when turn == _nativeTurn) {
+          final old = _commands.remove(id);
+          final item = params['item'] as Map;
+          final output = item['aggregatedOutput'];
+          _command(
+            id,
+            command,
+            output is String ? output : old?.$2 ?? '',
+            status == 'completed' &&
+                    (item['exitCode'] == null || item['exitCode'] == 0)
+                ? CommandStatus.succeeded
+                : CommandStatus.failed,
+          );
+        }
       case 'turn/completed':
         if (params['turn']
             case {'id': final String id, 'status': final String status}
             when _nativeTurn == id) {
           _session?.finish(id);
+          _reportPatches();
+          unawaited(refreshUsage());
           if (status == 'failed') {
             _fail('The official Codex App Server reported a failed turn.');
           } else {
@@ -536,6 +778,9 @@ final class CodexDirectKernel
     }
     _approvals.clear();
     _offsets.clear();
+    _patches = const [];
+    _patchItems.clear();
+    _commands.clear();
     _clientTurn = null;
     _nativeTurn = null;
     emit(TurnEnded(nextSeq, id, interrupted: interrupted));
