@@ -8,10 +8,10 @@ import '../../kernel/codex_direct/project_runtime.dart';
 import '../../kernel/codex_direct/rpc.dart';
 import '../../workspace/editor_launcher.dart';
 
-Future<CodexCatalogModel?> showDirectCodexModels(
+Future<CodexModelSelection?> showDirectCodexModels(
   BuildContext context,
   String project,
-) => showDialog<CodexCatalogModel>(
+) => showDialog<CodexModelSelection>(
   context: context,
   builder: (_) => _CodexModels(project),
 );
@@ -174,7 +174,8 @@ class _CodexModelsState extends State<_CodexModels> {
                   ListTile(
                     title: Text(model.label),
                     subtitle: Text(model.slug),
-                    onTap: () => Navigator.of(context).pop(model),
+                    onTap: () => Navigator.of(context)
+                        .pop((model: model, tuning: catalog.tuning[model.id])),
                   ),
               ],
             ],

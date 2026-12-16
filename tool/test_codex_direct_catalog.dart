@@ -48,6 +48,12 @@ Future<void> main() async {
               'model': 'official-gpt',
               'displayName': 'Official GPT',
               'hidden': false,
+              'defaultReasoningEffort': 'medium',
+              'supportedReasoningEfforts': [
+                {'reasoningEffort': 'low'},
+                {'reasoningEffort': 'medium'},
+                {'reasoningEffort': 'high'},
+              ],
             },
             {
               'id': 'hidden-gpt',
@@ -86,6 +92,12 @@ Future<void> main() async {
   check(
     catalog.models.single.slug == 'official-gpt',
     'use official wire slug and hide hidden models',
+  );
+  final effort = catalog.tuning['catalog-gpt']!;
+  check(
+    effort.options.join(',') == 'low,medium,high' &&
+        effort.defaultValue == 'medium',
+    'model efforts come from the official native model catalog',
   );
   cursorCycle = true;
   try {

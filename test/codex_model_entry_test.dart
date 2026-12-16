@@ -60,7 +60,10 @@ void main() {
               session: session,
               pickDirectModels: (_, path) async {
                 project = path;
-                return model;
+                return (
+                  model: model,
+                  tuning: (options: ['medium', 'high'], defaultValue: 'medium'),
+                );
               },
             ),
           ),
@@ -75,7 +78,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(project, '/fixture');
     expect(session.kernel.id, codexDirectKernelId);
-    expect(find.text('Official GPT'), findsOneWidget);
+    expect(find.text('Official GPT · Medium'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

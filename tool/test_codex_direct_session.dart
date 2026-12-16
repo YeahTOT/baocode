@@ -55,6 +55,7 @@ Future<void> main() async {
         'thread/start' || 'thread/resume' => {
           'cwd': '/project',
           'modelProvider': provider,
+          'model': 'official-gpt',
           'thread': {
             'id': 'bound',
             'cwd': '/project',
@@ -101,8 +102,12 @@ Future<void> main() async {
   );
   account = 'chatgpt';
   check(
-    await session.sendText('allowed') == 'first',
+    await session.sendText('allowed', effort: 'high') == 'first',
     'authorized native request',
+  );
+  check(
+    (messages.last['params'] as Map)['effort'] == 'high',
+    'the selected official effort is sent over App Server',
   );
   await session.interrupt('first');
   check(

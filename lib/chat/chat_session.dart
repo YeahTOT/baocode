@@ -436,12 +436,15 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
 
   /// The only way a fresh composer selects the internal Codex adapter.
   /// Existing sessions and drafts with unsupported attachments are untouched.
-  bool pickDirectCodexModel(CodexCatalogModel picked) {
+  bool pickDirectCodexModel(
+    CodexCatalogModel picked, {
+    CodexModelTuning? tuning,
+  }) {
     if (!canPickDirectCodex || draft.images.isNotEmpty) return false;
     if (_kernel case final CodexDirectKernel direct) {
-      direct.pickModel(picked);
+      direct.pickModel(picked, tuning: tuning);
     } else {
-      setKernel(directCodexDescriptor(picked));
+      setKernel(directCodexDescriptor(picked, tuning: tuning));
     }
     return true;
   }

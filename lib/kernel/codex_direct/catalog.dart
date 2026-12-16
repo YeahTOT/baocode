@@ -4,9 +4,15 @@ import 'rpc.dart';
 enum CodexHostAccount { signedOut, chatgpt, unsupported }
 
 typedef CodexCatalogModel = ({String id, String slug, String label});
+typedef CodexModelTuning = ({List<String> options, String? defaultValue});
+typedef CodexModelSelection = ({
+  CodexCatalogModel model,
+  CodexModelTuning? tuning,
+});
 typedef CodexHostCatalog = ({
   CodexHostAccount account,
   List<CodexCatalogModel> models,
+  Map<String, CodexModelTuning> tuning,
 });
 
 /// Ask only for the login kind. Do not surface or store the account's
@@ -32,9 +38,14 @@ Future<CodexHostCatalog> loadCodexCatalog(
   await requireStockCodexRoute(rpc, projectCwd);
   final account = await readCodexHostAccount(rpc);
   if (account != CodexHostAccount.chatgpt) {
-    return (account: account, models: const <CodexCatalogModel>[]);
+    return (
+      account: account,
+      models: const <CodexCatalogModel>[],
+      tuning: const <String, CodexModelTuning>{},
+    );
   }
   final models = <CodexCatalogModel>[];
+  final tuning = <String, CodexModelTuning>{};
   final ids = <String>{};
   final cursors = <String>{};
   String? cursor;
@@ -60,6 +71,23 @@ Future<CodexHostCatalog> loadCodexCatalog(
             throw const CodexDirectRpcException('Duplicate Codex model ID.');
           }
           models.add((id: id, slug: slug, label: label));
+          if (item['supportedReasoningEfforts'] case final List options) {
+            final safe = <String>{
+              for (final option in options.take(24))
+                if (option case {'reasoningEffort': final String value}
+                    when _effortFormat.hasMatch(value))
+                  value,
+            };
+            if (safe.isNotEmpty) {
+              final standard = item['defaultReasoningEffort'];
+              tuning[id] = (
+                options: List<String>.unmodifiable(safe),
+                defaultValue: standard is String && safe.contains(standard)
+                    ? standard
+                    : null,
+              );
+            }
+          }
         }
       }
     } else {
@@ -74,6 +102,7 @@ Future<CodexHostCatalog> loadCodexCatalog(
       return (
         account: account,
         models: List<CodexCatalogModel>.unmodifiable(models),
+        tuning: Map<String, CodexModelTuning>.unmodifiable(tuning),
       );
     }
   }
@@ -81,3 +110,5 @@ Future<CodexHostCatalog> loadCodexCatalog(
     'Codex model catalog exceeded the limit.',
   );
 }
+
+final _effortFormat = RegExp(r'^[a-z][a-z0-9_-]{0,23}$');

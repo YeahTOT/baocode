@@ -21,15 +21,17 @@ import 'usage.dart';
 const codexDirectKernelId = 'codex-direct';
 
 /// Internal routing target of the model menu. Not a KernelRegistry agent.
-KernelDescriptor directCodexDescriptor(CodexCatalogModel model) =>
-    KernelDescriptor(
-      id: codexDirectKernelId,
-      label: 'Codex',
-      icon: Icons.code_rounded,
-      description: 'Official Codex App Server',
-      create: (context) => CodexDirectKernel(context, model),
-      catalog: const NativeCodexCatalog(),
-    );
+KernelDescriptor directCodexDescriptor(
+  CodexCatalogModel model, {
+  CodexModelTuning? tuning,
+}) => KernelDescriptor(
+  id: codexDirectKernelId,
+  label: 'Codex',
+  icon: Icons.code_rounded,
+  description: 'Official Codex App Server',
+  create: (context) => CodexDirectKernel(context, model, tuning: tuning),
+  catalog: const NativeCodexCatalog(),
+);
 
 final nativeCodexHistoryDescriptor = KernelDescriptor(
   id: codexDirectKernelId,
@@ -54,11 +56,17 @@ final class CodexDirectKernel
     implements
         AgentKernel,
         SelectsModel,
+        SelectsEffort,
         LoadsHistory,
         ReportsContext,
         ReportsUsage {
-  CodexDirectKernel(this._context, this._picked, {this.restored})
-    : _thread = restored?.id;
+  CodexDirectKernel(
+    this._context,
+    this._picked, {
+    this.restored,
+    CodexModelTuning? tuning,
+  }) : _tuning = tuning,
+       _thread = restored?.id;
 
   final KernelContext _context;
   final CodexOwnedThread? restored;
@@ -71,12 +79,32 @@ final class CodexDirectKernel
   final _historyMessageIds = <String>{};
 
   CodexCatalogModel _picked;
+  CodexModelTuning? _tuning;
+  String? _pickedEffort;
+
+  @override
+  late final ModelSetting effort = _CodexEffort(this);
+
+  String? get _rememberedEffort =>
+      _pickedEffort ??
+      _context.settings[modelSettingKey(KernelChoiceKind.effort, _picked.id)] ??
+      (restored == null ? null : _context.settings[KernelChoiceKind.effort]);
+
+  String? get _effectiveEffort {
+    final wanted = _rememberedEffort;
+    final tuning = _tuning;
+    return tuning?.options.contains(wanted) == true
+        ? wanted
+        : tuning?.defaultValue;
+  }
+
   CodexProjectRuntime? _runtime;
   CodexDirectSession? _session;
   Future<void>? _work;
   Future<void> _closing = Future.value();
   bool _disposed = false;
   bool _cancelRequested = false;
+  bool _modelAvailable = false;
   String? _thread;
   String? _clientTurn;
   String? _nativeTurn;
@@ -84,7 +112,7 @@ final class CodexDirectKernel
   final _offsets = <String, int>{};
   final _approvals = <String, Object>{};
   final _patchItems = <String>{};
-  List<CodexFilePatch> _patches = const [];
+  CodexDiffPreviewState _diff = CodexDiffPreviewState();
   final _commands = <String, (String, String)>{};
   List<RateLimitWindow> _limits = const [];
   Future<void>? _usageReading;
@@ -178,9 +206,11 @@ final class CodexDirectKernel
     ),
   ]);
 
-  void pickModel(CodexCatalogModel chosen) {
+  void pickModel(CodexCatalogModel chosen, {CodexModelTuning? tuning}) {
     if (_disposed || _thread != null || _clientTurn != null) return;
     _picked = chosen;
+    _tuning = tuning;
+    _pickedEffort = null;
     emitInfoChanged();
   }
 
@@ -257,8 +287,9 @@ final class CodexDirectKernel
     for (var page = 0; page < 32 && hasEarlierHistory && !_disposed; page++) {
       final before = _historyCursor;
       await loadEarlier();
-      if (before == _historyCursor || _historyMessageIds.contains(promptUuid))
+      if (before == _historyCursor || _historyMessageIds.contains(promptUuid)) {
         break;
+      }
     }
   }
 
@@ -266,8 +297,9 @@ final class CodexDirectKernel
   Future<List<({String promptUuid, int occurrences})>> searchEarlier(
     RegExp pattern,
   ) async {
-    if (_historyCursor == null || _runtime == null || _thread == null)
+    if (_historyCursor == null || _runtime == null || _thread == null) {
       return [];
+    }
     try {
       final runtime = _runtime!;
       await _verifyOwner(runtime, _accountTag, allowUnknown: false);
@@ -339,8 +371,13 @@ final class CodexDirectKernel
       }
       health = KernelHealth.ready;
       emitInfoChanged();
+      if (!_modelAvailable) {
+        throw const CodexDirectRpcException(
+          'This official model is no longer listed. Choose an available model in a new chat.',
+        );
+      }
       final text = [turn.text, ...turn.notes].join('\n\n');
-      final id = await session.sendText(text);
+      final id = await session.sendText(text, effort: _effectiveEffort);
       if (_accountTag case final tag?) {
         try {
           await CodexHistoryProfile.current.threads.keep(
@@ -419,12 +456,13 @@ final class CodexDirectKernel
         }),
       );
     }
+    final catalog = await runtime.loadModels();
+    _tuning = catalog.tuning[_picked.id];
+    _modelAvailable =
+        catalog.account == CodexHostAccount.chatgpt &&
+        catalog.models.any((m) => m.id == _picked.id && m.slug == _picked.slug);
     if (_thread == null) {
-      final catalog = await runtime.loadModels();
-      if (catalog.account != CodexHostAccount.chatgpt ||
-          !catalog.models.any(
-            (m) => m.id == _picked.id && m.slug == _picked.slug,
-          )) {
+      if (!_modelAvailable) {
         throw const CodexDirectRpcException(
           'The official model is not available to this project login. No input was sent.',
         );
@@ -471,9 +509,24 @@ final class CodexDirectKernel
     final clientTurn = _clientTurn;
     if (runtime == null || clientTurn == null) return;
     final paths = RemoteLocation.pathsOf(runtime.location);
-    _patches = parseCodexDiff(diff);
+    _diff.replace(diff);
+    final partialNotice = 'codex-diff-partial:$clientTurn';
+    if (_diff.current.partial) {
+      emit(
+        ItemUpserted(
+          nextSeq,
+          partialNotice,
+          const NoticeItem(
+            NoticeKind.warning,
+            'This Codex diff preview is partial. For the full change, open Source Control on the same project host.',
+          ),
+        ),
+      );
+    } else {
+      emit(ItemRemoved(nextSeq, partialNotice));
+    }
     final live = <String>{};
-    for (final patch in _patches) {
+    for (final patch in _diff.current.files) {
       final absolute = paths.join(runtime.cwd, patch.path);
       if (!paths.isWithin(runtime.cwd, absolute)) continue;
       final key = 'codex-diff:$clientTurn:${patch.path}';
@@ -510,10 +563,11 @@ final class CodexDirectKernel
   }
 
   void _reportPatches() {
+    if (_diff.current.partial) return;
     final runtime = _runtime;
     if (runtime == null) return;
     final paths = RemoteLocation.pathsOf(runtime.location);
-    for (final patch in _patches) {
+    for (final patch in _diff.current.files) {
       final absolute = paths.join(runtime.cwd, patch.path);
       if (!paths.isWithin(runtime.cwd, absolute)) continue;
       emit(
@@ -778,7 +832,7 @@ final class CodexDirectKernel
     }
     _approvals.clear();
     _offsets.clear();
-    _patches = const [];
+    _diff = CodexDiffPreviewState();
     _patchItems.clear();
     _commands.clear();
     _clientTurn = null;
@@ -823,4 +877,36 @@ final class CodexDirectKernel
     await _readingHistory;
     await _closing;
   }
+}
+
+final class _CodexEffort implements ModelSetting {
+  _CodexEffort(this.kernel);
+  final CodexDirectKernel kernel;
+  @override
+  List<KernelOption> optionsFor(String model) => [
+    if (model == kernel._picked.id)
+      for (final value in kernel._tuning?.options ?? const <String>[])
+        KernelOption(
+          value,
+          '${value[0].toUpperCase()}${value.substring(1)}',
+          Icons.bolt_rounded,
+          '',
+        ),
+  ];
+  @override
+  String? get selected => kernel._effectiveEffort;
+  @override
+  String? selectedFor(String model) =>
+      model == kernel._picked.id ? selected : null;
+  @override
+  void select(String model, String id) {
+    if (model != kernel._picked.id ||
+        kernel._tuning?.options.contains(id) != true)
+      return;
+    kernel._pickedEffort = id;
+    kernel.emitInfoChanged();
+  }
+
+  @override
+  bool get toggle => false;
 }

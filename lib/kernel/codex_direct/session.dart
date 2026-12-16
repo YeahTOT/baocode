@@ -51,6 +51,7 @@ final class CodexDirectSession {
     );
     if (result case {
       'cwd': final String openedAt,
+      'model': final String actualModel,
       'modelProvider': 'openai',
       'thread': {
         'id': final String threadId,
@@ -60,6 +61,7 @@ final class CodexDirectSession {
     }) {
       bool matches(String path) => samePath?.call(cwd, path) ?? cwd == path;
       if (threadId.isNotEmpty &&
+          (resumeId != null || actualModel == model) &&
           (resumeId == null || resumeId == threadId) &&
           matches(openedAt) &&
           matches(threadCwd)) {
@@ -73,7 +75,7 @@ final class CodexDirectSession {
 
   /// Send once. Revalidate the host login and effective project route as
   /// close as possible to the send. A failed request must not be replayed.
-  Future<String> sendText(String text) async {
+  Future<String> sendText(String text, {String? effort}) async {
     if (_uncertain) {
       throw const CodexDirectRpcException(
         'The last Codex send is unconfirmed. Reopen this conversation before sending again.',
@@ -93,6 +95,7 @@ final class CodexDirectSession {
           'threadId': threadId,
           'cwd': _cwd,
           'model': _model,
+          'effort': ?effort,
           'input': [
             {'type': 'text', 'text': text},
           ],

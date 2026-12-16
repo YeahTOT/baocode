@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -37,8 +38,11 @@ Future<String> verifiedCodexExecutable({
     if (stat.type != FileSystemEntityType.file || stat.size > (512 << 20)) {
       throw const CodexDirectRpcException('Not a supported Codex executable.');
     }
-    final digest = await sha256.bind(file.openRead()).first;
-    if (digest.toString() != sha256Digest) {
+    final digest = await Isolate.run(() async {
+      final bytes = File(binary).openRead();
+      return (await sha256.bind(bytes).first).toString();
+    });
+    if (digest != sha256Digest) {
       throw const CodexDirectRpcException(
         'The installed Codex executable does not match the supported build.',
       );

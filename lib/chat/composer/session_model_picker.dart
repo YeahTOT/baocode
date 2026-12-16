@@ -48,7 +48,7 @@ class SessionModelPicker extends StatelessWidget {
   final String? tooltip;
   final Object? tapRegionGroupId;
   final FocusNode? focusNode;
-  final Future<CodexCatalogModel?> Function(BuildContext, String)
+  final Future<CodexModelSelection?> Function(BuildContext, String)
   pickDirectModels;
 
   /// The model with its settings, e.g. "Opus · 1M · High": the context
@@ -165,7 +165,9 @@ class SessionModelPicker extends StatelessWidget {
       return;
     }
     final picked = await pickDirectModels(context, project);
-    if (picked != null) session.pickDirectCodexModel(picked);
+    if (picked != null) {
+      session.pickDirectCodexModel(picked.model, tuning: picked.tuning);
+    }
   }
 
   Widget _build(BuildContext context) {
