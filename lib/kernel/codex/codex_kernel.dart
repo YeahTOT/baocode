@@ -7,6 +7,8 @@ import '../../chat/chat_models.dart';
 import '../agent_kernel.dart';
 import '../kernel_event.dart';
 import '../kernel_types.dart';
+import 'codex_rpc.dart';
+import 'codex_session.dart';
 import 'codex_transport.dart';
 
 /// Adapts `codex app-server` to [AgentKernel]. Codex keeps no background
@@ -23,13 +25,27 @@ class CodexKernel
         ReportsContext,
         RewindsConversation,
         AcceptsImages {
-  CodexKernel(this.descriptor, this._transport) {
-    _subscription = _transport.messages.listen(_receive);
+  CodexKernel(
+    this.descriptor,
+    CodexTransport transport, {
+    KernelContext context = const KernelContext(),
+  }) {
+    _rpc = CodexRpc(transport);
+    _session = CodexSession(
+      _rpc,
+      cwd: context.cwd ?? context.resume?.cwd,
+      resumeId: context.resume?.id,
+    );
+    _subscription = _rpc.events.listen(
+      _receive,
+      onDone: () => _fail('Codex App Server disconnected. Reopen the chat.'),
+    );
   }
 
   @override
   final KernelDescriptor descriptor;
-  final CodexTransport _transport;
+  late final CodexRpc _rpc;
+  late final CodexSession _session;
   late final StreamSubscription<Map<String, Object?>> _subscription;
 
   @override
@@ -45,10 +61,11 @@ class CodexKernel
   );
 
   @override
-  KernelHealth get health => KernelHealth.ready;
+  KernelHealth get health => _health;
+  KernelHealth _health = KernelHealth.ready;
 
   @override
-  String? get sessionId => null;
+  String? get sessionId => _session.threadId;
 
   @override
   Future<void> get stopped => Future.value();
@@ -113,10 +130,11 @@ class CodexKernel
   @override
   int get contextWindow => 272000;
 
-  int _requests = 0;
-  final Map<Object, Completer<Map<String, Object?>>> _responses = {};
-  bool _initialized = false;
-  String? _threadId;
+  String? get _threadId => _session.threadId;
+  bool _cancelRequested = false;
+  bool _interruptSent = false;
+  bool _disposed = false;
+  Timer? _interruptDeadline;
 
   /// Ours, and the server's for the same turn once it says.
   String? _turn;
@@ -142,20 +160,16 @@ class CodexKernel
 
   // --- Commands -------------------------------------------------------------
 
-  Future<Map<String, Object?>> _request(
-    String method,
-    Map<String, Object?> params,
-  ) {
-    final id = ++_requests;
-    final response = Completer<Map<String, Object?>>();
-    _responses[id] = response;
-    _transport.write({'id': id, 'method': method, 'params': params});
-    return response.future;
-  }
-
   @override
   void send(KernelTurn turn) {
-    if (!_sentTurns.add(turn.id)) return;
+    if (_disposed ||
+        _turn != null ||
+        _health.status == KernelHealthStatus.failed ||
+        !_sentTurns.add(turn.id)) {
+      return;
+    }
+    _cancelRequested = false;
+    _interruptSent = false;
     _turn = turn.id;
     _turnStarted = DateTime.now();
     emit(TurnStarted(nextSeq, turn.id));
@@ -174,63 +188,112 @@ class CodexKernel
   }
 
   Future<void> _start(KernelTurn turn) async {
-    if (!_initialized) {
-      _initialized = true;
-      await _request('initialize', {
-        'clientInfo': {'name': 'baocode', 'version': '1.0.0'},
+    try {
+      await _session.openThread(model.selected);
+      if (_disposed || _turn != turn.id) return;
+      if (_cancelRequested) {
+        _endTurn(turn.id, interrupted: true);
+        return;
+      }
+      emitInfoChanged();
+      final readOnly = mode.selected == 'ask';
+      final serverTurn = await _session.startTurn({
+        'input': [
+          {'type': 'text', 'text': turn.text},
+          for (final note in turn.notes) {'type': 'text', 'text': note},
+        ],
+        'model': model.selected,
+        'approvalPolicy': readOnly ? 'never' : 'on-request',
+        'sandboxPolicy': {'type': readOnly ? 'readOnly' : 'workspaceWrite'},
       });
+      if (_disposed || _turn != turn.id) return;
+      if (_serverTurn != null && _serverTurn != serverTurn) {
+        _fail('Codex reported an unexpected turn. Reopen the chat.');
+        return;
+      }
+      _serverTurn = serverTurn;
+      if (_cancelRequested) unawaited(_interrupt());
+    } on Object {
+      if (_disposed || _health.status == KernelHealthStatus.failed) return;
+      _fail(
+        _session.turnOutcomeUnknown
+            ? 'Codex did not confirm the turn. Reopen the chat to check '
+                  'its state before sending again.'
+            : 'Could not open the Codex thread. Reopen the chat.',
+      );
     }
-    if (_threadId == null) {
-      final started = await _request('thread/start', {'model': model.selected});
-      _threadId = (started['thread'] as Map)['id'] as String;
-    }
-    final readOnly = mode.selected == 'ask';
-    final started = await _request('turn/start', {
-      'threadId': _threadId,
-      'input': [
-        {'type': 'text', 'text': turn.text},
-        for (final note in turn.notes) {'type': 'text', 'text': note},
-      ],
-      'model': model.selected,
-      'approvalPolicy': readOnly ? 'never' : 'on-request',
-      'sandboxPolicy': {'type': readOnly ? 'readOnly' : 'workspaceWrite'},
-    });
-    _serverTurn ??= (started['turn'] as Map)['id'] as String;
-    // Stopped before the server knew the turn: stop it there too.
-    if (_turn != turn.id) _interrupt();
   }
 
-  void _interrupt() {
+  Future<void> _interrupt() async {
     final serverTurn = _serverTurn;
-    if (serverTurn == null || _threadId == null) return;
-    unawaited(
-      _request('turn/interrupt', {'threadId': _threadId, 'turnId': serverTurn}),
-    );
+    final threadId = _threadId;
+    final ours = _turn;
+    if (serverTurn == null ||
+        threadId == null ||
+        ours == null ||
+        _interruptSent) {
+      return;
+    }
+    _interruptSent = true;
+    try {
+      await _rpc.request('turn/interrupt', {
+        'threadId': threadId,
+        'turnId': serverTurn,
+      });
+      if (_turn != ours || _disposed) return;
+      _interruptDeadline = Timer(const Duration(seconds: 10), () {
+        if (_turn == ours) {
+          _fail('Codex did not confirm the stop. Reopen the chat to check.');
+        }
+      });
+    } on Object {
+      if (_turn == ours && !_disposed) {
+        _fail('Codex did not confirm the stop. Reopen the chat to check.');
+      }
+    }
+  }
+
+  void _fail(String message) {
+    if (_disposed || _health.status == KernelHealthStatus.failed) return;
+    _health = KernelHealth(KernelHealthStatus.failed, message: message);
+    emitInfoChanged();
+    if (_turn case final turn?) {
+      emit(
+        ItemUpserted(
+          nextSeq,
+          'error:$turn',
+          NoticeItem(NoticeKind.error, message),
+        ),
+      );
+      _endTurn(turn, interrupted: true);
+    }
   }
 
   @override
   void answer(String requestId, InteractionAnswer answer) {
-    if (!_approvals.containsKey(requestId)) return;
+    if (_cancelRequested || _turn == null) return;
     final rpcId = _approvals.remove(requestId);
-    emit(InteractionResolved(nextSeq, requestId));
+    if (rpcId == null) return;
     final decision = switch (answer) {
       ApprovalAnswer(decision: ApprovalDecision.allowOnce) => 'accept',
       ApprovalAnswer(decision: ApprovalDecision.allowAlways) =>
         'acceptForSession',
       _ => 'decline',
     };
-    _transport.write({
-      'id': rpcId,
-      'result': {'decision': decision},
-    });
+    try {
+      _rpc.answer(rpcId, {'decision': decision});
+      emit(InteractionResolved(nextSeq, requestId));
+    } on Object {
+      emit(InteractionResolved(nextSeq, requestId));
+      _fail('Codex did not accept the approval response. Reopen the chat.');
+    }
   }
 
   @override
   void cancel() {
-    final turn = _turn;
-    if (turn == null) return;
-    _interrupt();
-    _endTurn(turn, interrupted: true);
+    if (_turn == null) return;
+    _cancelRequested = true;
+    unawaited(_interrupt());
   }
 
   @override
@@ -240,30 +303,42 @@ class CodexKernel
     required int turns,
     String? lastSeen,
   }) async {
+    if (_turn != null || _disposed || _session.turnOutcomeUnknown) return false;
     if (_threadId case final threadId? when turns > 0) {
-      unawaited(
-        _request('thread/rollback', {'threadId': threadId, 'numTurns': turns}),
-      );
+      try {
+        await _rpc.request('thread/rollback', {
+          'threadId': threadId,
+          'numTurns': turns,
+        });
+      } on Object {
+        return false;
+      }
     }
+    if (_disposed) return false;
     emit(Rewound(nextSeq, itemId: itemId, index: index));
     return true;
   }
 
   @override
   void dispose() {
+    _disposed = true;
+    _interruptDeadline?.cancel();
     unawaited(_subscription.cancel());
-    _transport.close();
+    _session.close();
     closeEvents();
   }
 
   // --- Translation ------------------------------------------------------------
 
   void _receive(Map<String, Object?> message) {
+    if (_disposed || _turn == null || _threadId == null) return;
     final method = message['method'] as String?;
     final params = (message['params'] as Map?)?.cast<String, Object?>();
-    if (method == null) {
-      final result = (message['result'] as Map?)?.cast<String, Object?>();
-      _responses.remove(message['id'])?.complete(result ?? const {});
+    if (method == null) return;
+    final eventThread = params?['threadId'];
+    if (eventThread != null && eventThread != _threadId) return;
+    final eventTurn = params?['turnId'];
+    if (eventTurn != null && _serverTurn != null && eventTurn != _serverTurn) {
       return;
     }
     if (message.containsKey('id')) {
@@ -272,13 +347,25 @@ class CodexKernel
     }
     switch (method) {
       case 'turn/started':
-        _serverTurn = (params!['turn'] as Map)['id'] as String;
+        final active = (params!['turn'] as Map)['id'] as String;
+        if (_serverTurn != null && _serverTurn != active) return;
+        _serverTurn = active;
+        if (_cancelRequested) unawaited(_interrupt());
       case 'turn/completed':
         final turn = params!['turn'] as Map;
         if (turn['id'] != _serverTurn) return;
-        _serverTurn = null;
         if (_turn case final ours?) {
-          _endTurn(ours, interrupted: turn['status'] == 'interrupted');
+          final status = turn['status'];
+          if (status != 'completed' && status != 'interrupted') {
+            emit(
+              ItemUpserted(
+                nextSeq,
+                'error:$ours',
+                const NoticeItem(NoticeKind.error, 'The Codex turn failed.'),
+              ),
+            );
+          }
+          _endTurn(ours, interrupted: status != 'completed');
         }
       case 'item/started':
         _itemStarted((params!['item'] as Map).cast<String, Object?>());
@@ -334,7 +421,7 @@ class CodexKernel
       'item/fileChange/requestApproval' => ('Apply changes', null),
       _ => (null, null),
     };
-    if (title == null) return;
+    if (title == null || rpcId == null) return;
     final id = 'approval:$rpcId';
     _approvals[id] = rpcId;
     emit(
@@ -531,6 +618,9 @@ class CodexKernel
 
   void _endTurn(String turn, {required bool interrupted}) {
     _turn = null;
+    _serverTurn = null;
+    _interruptDeadline?.cancel();
+    _interruptDeadline = null;
     for (final id in [..._reasoning.keys]) {
       _itemCompleted({'type': 'reasoning', 'id': id});
     }

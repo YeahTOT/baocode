@@ -8998,9 +8998,11 @@ exec /usr/bin/env "\$@"
       await pumpEventQueue();
       expect(server.written.map((m) => m['method']), [
         'initialize',
+        'initialized',
         'thread/start',
         'turn/start',
       ]);
+      expect(kernel.sessionId, 'th');
       final turnStart = server.written.last['params'] as Map;
       expect(turnStart['sandboxPolicy'], {'type': 'readOnly'});
       expect(turnStart['model'], 'gpt-5.5');
@@ -9103,6 +9105,13 @@ exec /usr/bin/env "\$@"
       expect((running as TerminalItem).status, CommandStatus.running);
 
       kernel.cancel();
+      await pumpEventQueue();
+      expect(server.written.last['method'], 'turn/interrupt');
+      expect(events.last, isNot(isA<TurnEnded>()));
+      notify('turn/completed', {
+        'threadId': 'th',
+        'turn': {'id': 'st1', 'status': 'interrupted'},
+      });
       final stopped = events
           .whereType<ItemUpserted>()
           .lastWhere((e) => e.id == 'c1')
@@ -9110,6 +9119,16 @@ exec /usr/bin/env "\$@"
       expect((stopped as TerminalItem).status, CommandStatus.failed);
       expect(stopped.command, 'sleep 9');
       expect(events.last, isA<TurnEnded>());
+    });
+
+    test('a lost connection ends the current turn with an error', () async {
+      kernel.send(const KernelTurn(id: 't1', text: 'hi'));
+      await pumpEventQueue();
+      server.close();
+      await pumpEventQueue();
+      expect(events.whereType<TurnEnded>().single.interrupted, isTrue);
+      final notice = events.whereType<ItemUpserted>().last.item as NoticeItem;
+      expect(notice.kind, NoticeKind.error);
     });
 
     test('declares no background tasks and no undo', () {
@@ -9134,6 +9153,7 @@ class _FakeServer implements CodexTransport {
   @override
   void write(Map<String, Object?> message) {
     written.add(message);
+    if (!message.containsKey('id')) return;
     final result = switch (message['method']) {
       'thread/start' => {
         'thread': {'id': 'th'},

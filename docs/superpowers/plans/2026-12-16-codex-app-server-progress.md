@@ -6,3 +6,8 @@
 - Next: consume the tested RPC core in the current-main Codex kernel. Cover `initialized`, thread ID/resume, dynamic models, turn failure/interrupt and existing approvals before activating the desktop registry.
 - SSH: current `RemoteClient.start` already supports buffered stdout/stderr/stdin and typed process exit. Prefer that authenticated channel over adding a new SSH protocol method if its reconnect semantics meet the requirements; a lost connection must never replay a turn or approval. Validate against a real disposable SSH project.
 - Flutter SDK bootstrap uses the repository-pinned 3.47.5 tag. Run the adjacent fake-server kernel tests and verify build/test runner availability. Do not claim a Windows installer or SSH sign-in test yet.
+
+## Session wiring
+- Mock-gated Codex kernel now uses the tested RPC and session; it waits for initialize, sends initialized, scopes to project cwd and opens/resumes the correct thread. Interrupt waits for server completion; disconnect reports interruption, not success. A turn with unknown delivery is never replayed.
+- Three standalone Dart checks and targeted analysis passed. Flutter kernel tests were added but have not yet run; local Flutter bootstrap is unavailable. Registry activation, live account/model discovery and SSH routing remain open.
+- Official CLI 0.172.0-alpha.2 accepted initialize. Live unauthenticated thread creation was blocked by the runner's App Server filesystem sandbox (socket-directory ownership/mode); resume and actual prompting remain unverified. Do not relax the sandbox for this smoke test.
