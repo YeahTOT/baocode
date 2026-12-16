@@ -17,11 +17,7 @@ import 'upstream.dart';
 /// a conversation's `modalities`, a ChatGPT account (Codex's), or an
 /// Antigravity Google account.
 class ImageGenerator {
-  ImageGenerator({
-    this.codex,
-    required this.antigravity,
-    required this.key,
-  });
+  ImageGenerator({this.codex, required this.antigravity, required this.key});
 
   final CodexAccounts? codex;
   final AntigravityAccounts antigravity;

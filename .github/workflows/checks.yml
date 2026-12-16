@@ -57,6 +57,7 @@ jobs:
         if: github.ref == 'refs/heads/feature/codex-direct'
         run: |
           python3 tool/test_codex_direct_wiring.py
+          dart tool/test_codex_direct_rpc.dart
           flutter test test/models/codex_direct_wiring_test.dart
       # The files changed alone: many older ones are not formatted yet.
       - name: Format the Dart files changed

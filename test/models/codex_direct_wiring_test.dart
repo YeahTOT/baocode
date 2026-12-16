@@ -24,16 +24,19 @@ void main() {
     );
   });
 
-  test('the desktop refuses its legacy OAuth login before opening a browser', () {
-    expect(
-      codexService.login(provider.id),
-      throwsA(
-        isA<CodexException>().having(
-          (error) => error.message,
-          'reason',
-          legacyChatGptRouteDisabled,
+  test(
+    'the desktop refuses its legacy OAuth login before opening a browser',
+    () {
+      expect(
+        codexService.login(provider.id),
+        throwsA(
+          isA<CodexException>().having(
+            (error) => error.message,
+            'reason',
+            legacyChatGptRouteDisabled,
+          ),
         ),
-      ),
-    );
-  });
+      );
+    },
+  );
 }
