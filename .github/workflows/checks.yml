@@ -59,6 +59,7 @@ jobs:
           python3 tool/test_codex_direct_wiring.py
           dart tool/test_codex_direct_rpc.dart
           dart tool/test_codex_direct_route.dart
+          dart tool/test_codex_direct_catalog.dart
           cli_dir="$(mktemp -d)"
           trap 'rm -rf "$cli_dir"' EXIT
           asset=codex-x86_64-unknown-linux-musl.tar.gz
