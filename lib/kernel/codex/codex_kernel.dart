@@ -135,12 +135,6 @@ class CodexKernel
   }
 
   @override
-  late final KernelChoiceSource model = LocalChoice(
-    _models,
-    onChanged: (_) => emitInfoChanged(),
-  );
-
-  @override
   late final KernelChoiceSource mode = LocalChoice(
     _modes,
     onChanged: (_) => emitInfoChanged(),
