@@ -55,7 +55,9 @@ App Server port.
    proxy.
 3. Select an official model and ask it to reply only `OK`. Use a separate
    empty project for an approved file edit and diff review. Reopen the
-   resulting BaoCode-owned Codex conversation to check history.
+   resulting BaoCode-owned Codex conversation to check history. If a send is
+   unconfirmed after a disconnect, reopen the same conversation and check its
+   history before sending again; BaoCode never resends automatically.
 
 The CI SSH and Windows handshakes are signed-out tests. They do not
 verify any particular ChatGPT account or subscription, nor guarantee

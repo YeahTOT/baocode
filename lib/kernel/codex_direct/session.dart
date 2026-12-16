@@ -82,6 +82,7 @@ final class CodexDirectSession {
     String text, {
     String? effort,
     List<CodexImage> images = const [],
+    Future<void> Function()? beforeTurnStart,
   }) async {
     if (_uncertain) {
       throw const CodexInputNotSent(
@@ -110,6 +111,17 @@ final class CodexDirectSession {
               ? error.message
               : 'Codex could not validate the project host before sending.',
         );
+      }
+      if (beforeTurnStart != null) {
+        try {
+          await beforeTurnStart();
+        } on CodexInputNotSent {
+          rethrow;
+        } on Object {
+          throw const CodexInputNotSent(
+            'BaoCode could not save its Codex history index. Nothing was sent.',
+          );
+        }
       }
       try {
         final response = await _rpc.request('turn/start', {

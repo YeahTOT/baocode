@@ -1,7 +1,10 @@
 // ignore_for_file: avoid_relative_lib_imports
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import '../lib/kernel/codex_direct/history.dart';
+import '../lib/kernel/codex_direct/owned_threads.dart';
 import '../lib/kernel/codex_direct/rpc.dart';
 import '../lib/kernel/codex_direct/session.dart';
 
@@ -163,6 +166,158 @@ Future<void> main() async {
   );
   rpc.close();
   await output.close();
+  await recoverFirstTurn(emitStarted: false);
+  await recoverFirstTurn(emitStarted: true);
+}
+
+Future<void> recoverFirstTurn({required bool emitStarted}) async {
+  final profile = await Directory.systemTemp.createTemp('codex-send-recovery-');
+  final output = StreamController<List<int>>();
+  var accepted = 0;
+  var acceptedText = '';
+  var opened = 0;
+  var resumed = 0;
+  var observedStart = false;
+  var rejectStorage = true;
+  var stored = false;
+  final pendingRecord = CodexOwnedThread(
+    id: 'first-owned',
+    project: '/project',
+    accountTag: List.filled(64, 'a').join(),
+    model: (id: 'gpt', slug: 'official-gpt', label: 'GPT'),
+    updatedAt: DateTime.utc(2026, 12, 16),
+  );
+  void respond(Map<String, Object?> frame) {
+    output.add(utf8.encode('${jsonEncode(frame)}\n'));
+  }
+
+  final rpc = CodexDirectRpc(
+    stdout: output.stream,
+    requestTimeout: const Duration(milliseconds: 150),
+    send: (data) {
+      final request = jsonDecode(utf8.decode(data)) as Map;
+      final params = request['params'] as Map;
+      final method = request['method'];
+      if (method == 'turn/start') {
+        accepted++;
+        check(stored, 'the first thread is indexed before input is sent');
+        acceptedText = (params['input'] as List).single['text'] as String;
+        if (emitStarted) {
+          respond({
+            'method': 'turn/started',
+            'params': {
+              'threadId': 'first-owned',
+              'turn': {'id': 'accepted'},
+            },
+          });
+        }
+        // The accepted prompt is stored, but the RPC reply never arrives.
+        return;
+      }
+      if (method == 'thread/start') opened++;
+      if (method == 'thread/resume') resumed++;
+      if (method == 'thread/resume' || method == 'thread/items/list') {
+        check(params['threadId'] == pendingRecord.id, 'owned thread only');
+      }
+      final result = switch (method) {
+        'config/read' => {
+          'config': {
+            'chatgpt_base_url': 'https://chatgpt.com/backend-api/',
+            'openai_base_url': null,
+          },
+        },
+        'modelProvider/list' => {
+          'defaultProviderId': 'openai',
+          'data': [
+            {
+              'id': 'openai',
+              'baseUrl': null,
+              'canEdit': false,
+              'settings': {'type': 'openai'},
+            },
+          ],
+        },
+        'account/read' => {
+          'account': {'type': 'chatgpt'},
+        },
+        'thread/start' || 'thread/resume' => {
+          'cwd': '/project',
+          'modelProvider': 'openai',
+          'model': 'official-gpt',
+          'thread': {
+            'id': 'first-owned',
+            'cwd': '/project',
+            'modelProvider': 'openai',
+          },
+        },
+        'thread/items/list' => {
+          'data': [
+            {
+              'turnId': 'accepted',
+              'item': {
+                'id': 'user-one',
+                'type': 'userMessage',
+                'content': [
+                  {'type': 'text', 'text': acceptedText},
+                ],
+              },
+            },
+          ],
+        },
+        _ => throw StateError('Unexpected method: $method'),
+      };
+      respond({'id': request['id'], 'result': result});
+    },
+    onEvent: (event) => observedStart = event['method'] == 'turn/started',
+    onServerRequest: (_) {},
+  );
+  try {
+    final session = await CodexDirectSession.open(
+      rpc: rpc,
+      cwd: pendingRecord.project,
+      model: pendingRecord.model.slug,
+    );
+    final store = CodexOwnedThreads(profile);
+    Future<void> recordOwnership() async {
+      if (rejectStorage) throw const FileSystemException('index unavailable');
+      await store.keep(pendingRecord);
+      stored = true;
+    }
+
+    await refuse(
+      () => session.sendText('not sent', beforeTurnStart: recordOwnership),
+      definitelyUnsent: true,
+    );
+    check(accepted == 0 && (await store.list()).isEmpty, 'no unindexed send');
+    rejectStorage = false;
+    await refuse(
+      () => session.sendText('accepted once', beforeTurnStart: recordOwnership),
+      definitelyUnsent: false,
+    );
+    check(observedStart == emitStarted, 'exercise both event orderings');
+    final reopenedStore = CodexOwnedThreads(profile);
+    final owned = await reopenedStore.locate(
+      pendingRecord.id,
+      pendingRecord.project,
+    );
+    check(
+      owned?.accountTag == pendingRecord.accountTag,
+      'durable scoped index',
+    );
+    final restored = await CodexDirectSession.open(
+      rpc: rpc,
+      cwd: owned!.project,
+      model: owned.model.slug,
+      resumeId: owned.id,
+    );
+    final history = await readCodexTextHistory(rpc, restored.threadId);
+    check(history.messages.single.text == 'accepted once', 'native history');
+    check(opened == 1 && resumed == 1 && accepted == 1, 'no replay or import');
+  } finally {
+    rpc.close();
+    await output.close();
+    await profile.delete(recursive: true);
+  }
 }
 
 Future<void> refuse(

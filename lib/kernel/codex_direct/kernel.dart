@@ -407,13 +407,15 @@ final class CodexDirectKernel
       final id = await session.sendText(
         turn.text,
         effort: _effectiveEffort,
-        images: [
-          for (final image in turn.images)
-            (bytes: image.bytes, mediaType: image.mediaType),
-        ],
-      );
-      if (_accountTag case final tag?) {
-        try {
+        beforeTurnStart: () async {
+          final tag = _accountTag;
+          if (tag == null) {
+            throw const CodexInputNotSent(
+              'Codex could not verify the project account. Nothing was sent.',
+            );
+          }
+          // Save only the verified thread ID before a request whose outcome
+          // could become ambiguous. Do not store the prompt or replay it.
           await CodexHistoryProfile.current.threads.keep(
             CodexOwnedThread(
               id: session.threadId,
@@ -423,21 +425,17 @@ final class CodexDirectKernel
               updatedAt: DateTime.now(),
             ),
           );
-        } on Object {
-          if (!_disposed) {
-            emit(
-              ItemUpserted(
-                nextSeq,
-                'codex-history-error:${turn.id}',
-                const NoticeItem(
-                  NoticeKind.warning,
-                  'Codex accepted the turn, but BaoCode could not save its history index.',
-                ),
-              ),
+          if (_disposed || _clientTurn != turn.id || _cancelRequested) {
+            throw const CodexInputNotSent(
+              'The Codex send was stopped before submitting the prompt.',
             );
           }
-        }
-      }
+        },
+        images: [
+          for (final image in turn.images)
+            (bytes: image.bytes, mediaType: image.mediaType),
+        ],
+      );
       if (_disposed || _clientTurn != turn.id) return;
       _nativeTurn = id;
       if (_cancelRequested) await _session!.interrupt(id);
