@@ -32,7 +32,8 @@ class CodexKernel
   }) : _launch = null,
        _cwd = null,
        _resume = null,
-       _preferredModel = null {
+       _preferredModel = null,
+       _health = KernelHealth.ready {
     _bind(
       transport,
       cwd: context.cwd ?? context.resume?.cwd,
@@ -142,7 +143,7 @@ class CodexKernel
 
   @override
   KernelHealth get health => _health;
-  KernelHealth _health = KernelHealth.ready;
+  KernelHealth _health;
 
   @override
   String? get sessionId => _session?.threadId;
