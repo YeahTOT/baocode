@@ -730,7 +730,8 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   bool get isUnprompted => _transcript.activeTurnUnprompted;
 
   /// Whether the composer may send now.
-  bool get canSend => !isStreaming || canQueue;
+  bool get canSend =>
+      (!onDirectCodex || !loadingHistory) && (!isStreaming || canQueue);
 
   InteractionRequest? get pendingInteraction => _transcript.pendingInteraction;
 

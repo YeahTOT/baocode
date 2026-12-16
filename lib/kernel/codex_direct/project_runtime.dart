@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
 import '../../remote/remote_location.dart';
 import '../../remote/ssh_host.dart';
+import 'account_scope.dart';
 import 'catalog.dart';
 import 'connection.dart';
 import 'device_login.dart';
@@ -16,24 +18,38 @@ typedef CodexWireHandler = void Function(Map<String, Object?>);
 
 /// One selected workspace project and one official native process.
 final class CodexProjectRuntime {
-  CodexProjectRuntime._(this.location, this.cwd, this.connection, this.login);
+  CodexProjectRuntime._(
+    this.location,
+    this.cwd,
+    this.connection,
+    this.login,
+    this._hostScope,
+  );
 
   final String location;
   final String cwd;
+  final String _hostScope;
   final CodexHostConnection connection;
   final CodexDeviceLogin login;
 
   Future<CodexHostCatalog> loadModels() =>
       loadCodexCatalog(connection.rpc, cwd);
 
+  Future<String?> accountTag(CodexAccountScope scope) async => scope.tag(
+    await connection.rpc.request('account/read', {'refreshToken': false}),
+    _hostScope,
+  );
+
   Future<CodexDirectSession> bind(
     CodexCatalogModel model, {
     String? resumeId,
+    Future<void> Function()? verifyIdentity,
   }) => CodexDirectSession.open(
     rpc: connection.rpc,
     cwd: cwd,
     model: model.slug,
     resumeId: resumeId,
+    verifyIdentity: verifyIdentity,
     samePath: RemoteLocation.pathsOf(location).equals,
   );
 
@@ -61,6 +77,7 @@ final class CodexProjectRuntime {
     final hostName = RemoteLocation.hostOf(location);
     final CodexHostConnection connection;
     final String cwd;
+    final String hostScope;
     if (hostName != null) {
       if (hostName.isEmpty || RemoteLocation.isWsl(hostName)) {
         throw const CodexDirectRpcException(
@@ -78,6 +95,14 @@ final class CodexProjectRuntime {
         );
       }
       cwd = RemoteLocation.pathOf(location);
+      final saved = SshHosts.instance.savedServers()[hostName];
+      hostScope = jsonEncode([
+        'ssh',
+        hostName,
+        saved?.address,
+        saved?.jump,
+        home,
+      ]);
       connection = await launchSshCodexHost(
         location: location,
         binary: p.posix.join(home, '.local', 'bin', 'codex'),
@@ -92,6 +117,7 @@ final class CodexProjectRuntime {
           'The Codex project folder is unavailable.',
         );
       }
+      hostScope = 'local';
       final binary = await _packagedLocalBinary();
       connection = await launchLocalCodexHost(
         binary: binary,
@@ -101,7 +127,7 @@ final class CodexProjectRuntime {
       );
     }
     final device = login = CodexDeviceLogin(connection.rpc, cwd);
-    return CodexProjectRuntime._(location, cwd, connection, device);
+    return CodexProjectRuntime._(location, cwd, connection, device, hostScope);
   }
 
   static Future<String> _packagedLocalBinary() async {

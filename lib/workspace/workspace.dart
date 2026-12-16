@@ -16,6 +16,7 @@ import '../icons/emoji_sheet.dart';
 import '../icons/icon_library.dart';
 import '../icons/project_icon.dart';
 import '../kernel/agent_kernel.dart';
+import '../kernel/codex_direct/kernel.dart' show nativeCodexHistoryDescriptor;
 import '../kernel/kernel_registry.dart';
 import '../kernel/kernel_types.dart';
 import '../l10n/l10n.dart';
@@ -339,6 +340,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
        icons = icons ?? IconLibrary(),
        l10n = l10n ?? (() => englishLocalizations),
        kernels = kernels ?? KernelRegistry.all,
+       _includeNativeCatalog = kernels == null,
        _preferredKernel = (kernels ?? KernelRegistry.all).first,
        _store = preferences,
        _draftStore = drafts {
@@ -349,6 +351,15 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
 
   /// The kernels new agents may run on.
   final List<KernelDescriptor> kernels;
+
+  final bool _includeNativeCatalog;
+
+  /// Internal native history is visible to the workspace, never to the
+  /// manual Agent selector or the default-agent preference.
+  List<KernelDescriptor> get _catalogKernels => [
+    ...kernels,
+    if (_includeNativeCatalog) nativeCodexHistoryDescriptor,
+  ];
 
   /// Titles a new agent after its first message (images alone are titled
   /// after their file, see [agentImageTitle]); without it, the first
@@ -448,7 +459,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     await (_restoring = _restore());
     var complete = true;
     final listed = <String>{};
-    for (final kernel in kernels) {
+    for (final kernel in _catalogKernels) {
       final catalog = kernel.catalog;
       if (catalog == null) continue;
       List<ProjectRecord> records;
@@ -640,7 +651,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     if (_loading) return;
     final before = _threads.length;
     var goneOn = false;
-    for (final kernel in kernels) {
+    for (final kernel in _catalogKernels) {
       final List<ProjectRecord> records;
       try {
         records = await kernel.catalog?.projects() ?? const [];
@@ -823,7 +834,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
   /// find them, Claude Code's are all read, which may take a while.
   Future<void> _listKept(Project project) async {
     final before = _threads.length;
-    for (final kernel in kernels) {
+    for (final kernel in _catalogKernels) {
       final List<SessionRecord> sessions;
       try {
         sessions = await kernel.catalog?.sessionsIn(project.path) ?? const [];

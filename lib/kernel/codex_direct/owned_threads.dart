@@ -107,6 +107,17 @@ final class CodexOwnedThreads {
     return task;
   }
 
+  Future<void> forget(CodexOwnedThread reference) {
+    final task = _writes.then((_) async {
+      final entry = await locate(reference.id, reference.project);
+      if (entry != null && entry.accountTag == reference.accountTag) {
+        await _file(reference.id).delete();
+      }
+    });
+    _writes = task.catchError((Object _) {});
+    return task;
+  }
+
   Future<void> _keep(CodexOwnedThread record) async {
     final json = record.toJson();
     final data = utf8.encode(jsonEncode(json));

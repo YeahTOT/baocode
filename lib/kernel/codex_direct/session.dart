@@ -5,11 +5,18 @@ import 'rpc.dart';
 /// A native thread bound to its original project process and selected
 /// official model. This layer offers no retry or alternate inference path.
 final class CodexDirectSession {
-  CodexDirectSession._(this._rpc, this._cwd, this._model, this.threadId);
+  CodexDirectSession._(
+    this._rpc,
+    this._cwd,
+    this._model,
+    this.threadId,
+    this._verifyIdentity,
+  );
 
   final CodexDirectRpc _rpc;
   final String _cwd;
   final String _model;
+  final Future<void> Function()? _verifyIdentity;
   final String threadId;
   bool _sending = false;
   bool _uncertain = false;
@@ -23,12 +30,14 @@ final class CodexDirectSession {
     required String cwd,
     required String model,
     String? resumeId,
+    Future<void> Function()? verifyIdentity,
     bool Function(String expected, String actual)? samePath,
   }) async {
     if (cwd.isEmpty || model.isEmpty || resumeId == '') {
       throw const CodexDirectRpcException('Invalid Codex session settings.');
     }
     await _requireOfficialChatGpt(rpc, cwd);
+    await verifyIdentity?.call();
     final result = await rpc.request(
       resumeId == null ? 'thread/start' : 'thread/resume',
       {
@@ -54,7 +63,7 @@ final class CodexDirectSession {
           (resumeId == null || resumeId == threadId) &&
           matches(openedAt) &&
           matches(threadCwd)) {
-        return CodexDirectSession._(rpc, cwd, model, threadId);
+        return CodexDirectSession._(rpc, cwd, model, threadId, verifyIdentity);
       }
     }
     throw const CodexDirectRpcException(
@@ -78,6 +87,7 @@ final class CodexDirectSession {
     _sending = true;
     try {
       await _requireOfficialChatGpt(_rpc, _cwd);
+      await _verifyIdentity?.call();
       try {
         final response = await _rpc.request('turn/start', {
           'threadId': threadId,

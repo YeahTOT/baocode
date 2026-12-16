@@ -7,6 +7,9 @@ import '../agent_kernel.dart';
 import '../kernel_event.dart';
 import '../kernel_types.dart';
 import 'catalog.dart';
+import 'history.dart';
+import 'native_catalog.dart';
+import 'owned_threads.dart';
 import 'project_runtime.dart';
 import 'rpc.dart';
 import 'session.dart';
@@ -21,14 +24,43 @@ KernelDescriptor directCodexDescriptor(CodexCatalogModel model) =>
       icon: Icons.code_rounded,
       description: 'Official Codex App Server',
       create: (context) => CodexDirectKernel(context, model),
+      catalog: const NativeCodexCatalog(),
     );
+
+final nativeCodexHistoryDescriptor = KernelDescriptor(
+  id: codexDirectKernelId,
+  label: 'Codex',
+  icon: Icons.code_rounded,
+  description: 'Official Codex App Server',
+  catalog: const NativeCodexCatalog(),
+  create: (context) {
+    if (context.resume case final CodexThreadRecord record) {
+      return CodexDirectKernel(
+        context,
+        record.owned.model,
+        restored: record.owned,
+      );
+    }
+    throw StateError('Native Codex history requires an owned thread record.');
+  },
+);
 
 final class CodexDirectKernel
     with KernelEventSource
-    implements AgentKernel, SelectsModel {
-  CodexDirectKernel(this._context, this._picked);
+    implements AgentKernel, SelectsModel, LoadsHistory {
+  CodexDirectKernel(this._context, this._picked, {this.restored})
+    : _thread = restored?.id;
 
   final KernelContext _context;
+  final CodexOwnedThread? restored;
+  String? _accountTag;
+  String? _historyCursor;
+  bool _initialHistoryRead = false;
+  Future<void>? _readingHistory;
+  Future<CodexDirectSession>? _opening;
+  final _historyCursorSeen = <String>{};
+  final _historyMessageIds = <String>{};
+
   CodexCatalogModel _picked;
   CodexProjectRuntime? _runtime;
   CodexDirectSession? _session;
@@ -44,7 +76,9 @@ final class CodexDirectKernel
   final _approvals = <String, Object>{};
 
   @override
-  KernelDescriptor get descriptor => directCodexDescriptor(_picked);
+  KernelDescriptor get descriptor => restored == null
+      ? directCodexDescriptor(_picked)
+      : nativeCodexHistoryDescriptor;
   @override
   KernelHealth health = KernelHealth.ready;
   @override
@@ -67,7 +101,122 @@ final class CodexDirectKernel
   }
 
   @override
-  void prepare() {}
+  void prepare() {
+    if (restored != null && !_initialHistoryRead) unawaited(loadEarlier());
+  }
+
+  @override
+  bool get loadingHistory => restored != null && !_initialHistoryRead;
+
+  @override
+  bool get hasEarlierHistory => _historyCursor != null;
+
+  @override
+  bool get loadingEarlier => _readingHistory != null;
+
+  @override
+  Future<void> loadEarlier() {
+    if (_disposed ||
+        (restored == null && _historyCursor == null) ||
+        (_initialHistoryRead && _historyCursor == null)) {
+      return Future.value();
+    }
+    return _readingHistory ??= _readHistory().whenComplete(() {
+      _readingHistory = null;
+      _initialHistoryRead = true;
+      if (!_disposed) emitInfoChanged();
+    });
+  }
+
+  Future<void> _readHistory() async {
+    try {
+      final session = await _ensureBound();
+      if (_disposed) return;
+      final runtime = _runtime!;
+      await _verifyOwner(runtime, _accountTag, allowUnknown: false);
+      final page = await readCodexTextHistory(
+        runtime.connection.rpc,
+        session.threadId,
+        cursor: _historyCursor,
+      );
+      if (_disposed || !identical(_runtime, runtime)) return;
+      if (page.nextCursor case final next? when !_historyCursorSeen.add(next)) {
+        _historyCursor = null;
+        throw const CodexDirectRpcException(
+          'The native history cursor repeated.',
+        );
+      }
+      _historyCursor = page.nextCursor;
+      emit(
+        HistoryPrepended(nextSeq, [
+          for (final message in page.messages)
+            if (_historyMessageIds.add('codex-item:${message.id}'))
+              (
+                'codex-item:${message.id}',
+                message.user
+                    ? UserMessageItem(text: message.text)
+                    : AssistantTextItem(message.text),
+              ),
+        ]),
+      );
+      health = KernelHealth.ready;
+    } on Object catch (error) {
+      if (_disposed) return;
+      _fail(
+        error is CodexDirectRpcException ? error.message : 'Could not read this conversation from the official Codex App Server.',
+      );
+    }
+  }
+
+  @override
+  Future<void> loadUntil(String promptUuid) async {
+    for (var page = 0; page < 32 && hasEarlierHistory && !_disposed; page++) {
+      final before = _historyCursor;
+      await loadEarlier();
+      if (before == _historyCursor || _historyMessageIds.contains(promptUuid))
+        break;
+    }
+  }
+
+  @override
+  Future<List<({String promptUuid, int occurrences})>> searchEarlier(
+    RegExp pattern,
+  ) async {
+    if (_historyCursor == null || _runtime == null || _thread == null)
+      return [];
+    try {
+      final runtime = _runtime!;
+      await _verifyOwner(runtime, _accountTag, allowUnknown: false);
+      final found = <({String promptUuid, int occurrences})>[];
+      var cursor = _historyCursor;
+      final seen = <String>{};
+      for (
+        var page = 0;
+        page < 8 && cursor != null && seen.add(cursor);
+        page++
+      ) {
+        final results = await readCodexTextHistory(
+          runtime.connection.rpc,
+          _thread!,
+          cursor: cursor,
+        );
+        for (final message in results.messages.reversed) {
+          if (!message.user) continue;
+          final count = pattern.allMatches(message.text).length;
+          if (count > 0) {
+            found.add((
+              promptUuid: 'codex-item:${message.id}',
+              occurrences: count,
+            ));
+          }
+        }
+        cursor = results.nextCursor;
+      }
+      return found.reversed.toList();
+    } on Object {
+      return [];
+    }
+  }
 
   @override
   void release() {}
@@ -98,45 +247,7 @@ final class CodexDirectKernel
           'Official Codex needs a project and text input.',
         );
       }
-      if (_runtime == null) {
-        health = const KernelHealth(KernelHealthStatus.starting);
-        emitInfoChanged();
-        final runtime = await CodexProjectRuntime.open(
-          cwd,
-          onEvent: _event,
-          onServerRequest: _request,
-        );
-        if (_disposed || _clientTurn != turn.id || _cancelRequested) {
-          await runtime.close();
-          if (!_disposed && _clientTurn == turn.id) _end(interrupted: true);
-          return;
-        }
-        _runtime = runtime;
-        unawaited(
-          runtime.connection.rpc.closed.then((_) {
-            if (_disposed || !identical(_runtime, runtime)) return;
-            _runtime = null;
-            _session = null;
-            _fail(
-              'Codex disconnected. No message will be resent automatically.',
-            );
-          }),
-        );
-      }
-      if (_session == null) {
-        final runtime = _runtime!;
-        final catalog = await runtime.loadModels();
-        if (catalog.account != CodexHostAccount.chatgpt ||
-            !catalog.models.any(
-              (m) => m.id == _picked.id && m.slug == _picked.slug,
-            )) {
-          throw const CodexDirectRpcException(
-            'The official model is not available to this project login. No input was sent.',
-          );
-        }
-        _session = await runtime.bind(_picked, resumeId: _thread);
-        _thread = _session!.threadId;
-      }
+      final session = await _ensureBound();
       if (_disposed || _clientTurn != turn.id) return;
       if (_cancelRequested) {
         _end(interrupted: true);
@@ -145,7 +256,33 @@ final class CodexDirectKernel
       health = KernelHealth.ready;
       emitInfoChanged();
       final text = [turn.text, ...turn.notes].join('\n\n');
-      final id = await _session!.sendText(text);
+      final id = await session.sendText(text);
+      if (_accountTag case final tag?) {
+        try {
+          await CodexHistoryProfile.current.threads.keep(
+            CodexOwnedThread(
+              id: session.threadId,
+              project: cwd,
+              accountTag: tag,
+              model: _picked,
+              updatedAt: DateTime.now(),
+            ),
+          );
+        } on Object {
+          if (!_disposed) {
+            emit(
+              ItemUpserted(
+                nextSeq,
+                'codex-history-error:${turn.id}',
+                const NoticeItem(
+                  NoticeKind.warning,
+                  'Codex accepted the turn, but BaoCode could not save its history index.',
+                ),
+              ),
+            );
+          }
+        }
+      }
       if (_disposed || _clientTurn != turn.id) return;
       _nativeTurn = id;
       if (_cancelRequested) await _session!.interrupt(id);
@@ -157,6 +294,91 @@ final class CodexDirectKernel
               : 'Could not communicate with the official Codex App Server.',
         );
       }
+    }
+  }
+
+  Future<CodexDirectSession> _ensureBound() {
+    if (_session case final session?) return Future.value(session);
+    return _opening ??= _bind().whenComplete(() => _opening = null);
+  }
+
+  Future<CodexDirectSession> _bind() async {
+    final cwd = _context.cwd;
+    if (cwd == null || (restored != null && restored!.project != cwd)) {
+      throw const CodexDirectRpcException(
+        'This is not the original Codex project.',
+      );
+    }
+    var runtime = _runtime;
+    if (runtime == null) {
+      health = const KernelHealth(KernelHealthStatus.starting);
+      emitInfoChanged();
+      runtime = await CodexProjectRuntime.open(
+        cwd,
+        onEvent: _event,
+        onServerRequest: _request,
+      );
+      if (_disposed) {
+        await runtime.close();
+        throw const CodexDirectRpcException(
+          'The Codex conversation was closed.',
+        );
+      }
+      _runtime = runtime;
+      final current = runtime;
+      unawaited(
+        current.connection.rpc.closed.then((_) {
+          if (_disposed || !identical(_runtime, current)) return;
+          _runtime = null;
+          _session = null;
+          _fail('Codex disconnected. No message will be resent automatically.');
+        }),
+      );
+    }
+    if (_thread == null) {
+      final catalog = await runtime.loadModels();
+      if (catalog.account != CodexHostAccount.chatgpt ||
+          !catalog.models.any(
+            (m) => m.id == _picked.id && m.slug == _picked.slug,
+          )) {
+        throw const CodexDirectRpcException(
+          'The official model is not available to this project login. No input was sent.',
+        );
+      }
+      _accountTag = await runtime.accountTag(
+        CodexHistoryProfile.current.accounts,
+      );
+    } else {
+      _accountTag ??= restored?.accountTag;
+    }
+    final current = runtime;
+    final expected = _accountTag;
+    final isNew = _thread == null;
+    final bound = await current.bind(
+      _picked,
+      resumeId: _thread,
+      verifyIdentity: () =>
+          _verifyOwner(current, expected, allowUnknown: isNew),
+    );
+    if (_disposed || !identical(_runtime, current)) {
+      throw const CodexDirectRpcException('The Codex conversation was closed.');
+    }
+    _thread = bound.threadId;
+    return _session = bound;
+  }
+
+  Future<void> _verifyOwner(
+    CodexProjectRuntime runtime,
+    String? expected, {
+    required bool allowUnknown,
+  }) async {
+    if (expected == null && allowUnknown) return;
+    if (expected == null ||
+        await runtime.accountTag(CodexHistoryProfile.current.accounts) !=
+            expected) {
+      throw const CodexDirectRpcException(
+        'The original ChatGPT account and project host are needed for this Codex conversation.',
+      );
     }
   }
 
@@ -323,6 +545,12 @@ final class CodexDirectKernel
   void restart() {
     if (_disposed || _clientTurn != null) return;
     _reset();
+    if (restored != null && _historyMessageIds.isEmpty) {
+      _historyCursor = null;
+      _historyCursorSeen.clear();
+      _initialHistoryRead = false;
+      prepare();
+    }
     health = KernelHealth.ready;
     emitInfoChanged();
   }
@@ -347,6 +575,7 @@ final class CodexDirectKernel
   @override
   Future<void> get stopped async {
     await _work;
+    await _readingHistory;
     await _closing;
   }
 }
