@@ -1,0 +1,187 @@
+name: Codex Direct preview
+
+on:
+  push:
+    branches: [feature/codex-direct]
+    paths:
+      - '.github/workflows/codex-direct-preview.yml'
+      - 'lib/**'
+      - 'packages/**'
+      - 'tool/**'
+      - 'test/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: codex-direct-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.47.5
+
+jobs:
+  linux:
+    if: github.ref == 'refs/heads/feature/codex-direct'
+    name: Linux x64 and isolated native SSH
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+          pub-cache: true
+      - id: iroh
+        uses: ./.github/actions/bao-iroh-prebuilt
+      - if: steps.iroh.outputs.hit != 'true'
+        uses: ./.github/actions/setup-rust
+      - run: flutter pub get
+      - name: Build matching Linux x64 daemon
+        run: |
+          dart run tool/build_remote_server.dart --out build/codex-remote --only linux-x64
+          printf '2.0.14-codex-direct-%s\n' "${GITHUB_SHA:0:12}" > build/codex-remote/VERSION
+      - name: Use the real SSH transport and production Codex launcher
+        run: bash tool/codex_direct_ssh_fixture.sh build/codex-remote/baocode-server-linux-x64
+      - uses: actions/upload-artifact@v6
+        with:
+          name: codex-direct-linux-daemon
+          path: build/codex-remote/
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    if: github.ref == 'refs/heads/feature/codex-direct'
+    name: Windows x64 portable preview
+    needs: linux
+    runs-on: windows-2025
+    timeout-minutes: 35
+    outputs:
+      bundle-id: ${{ steps.bundle.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+          pub-cache: true
+      - id: iroh
+        uses: ./.github/actions/bao-iroh-prebuilt
+      - if: steps.iroh.outputs.hit != 'true'
+        uses: ./.github/actions/setup-rust
+      - name: Build the stock Windows application with direct Codex
+        run: dart run tool/build_windows.dart --build-only --arch x64
+      - uses: actions/download-artifact@v7
+        with:
+          name: codex-direct-linux-daemon
+          path: build/windows/x64/runner/Release/remote
+      - name: Add the official native companion and per-file checksums
+        shell: pwsh
+        run: |
+          $bundle = (Resolve-Path 'build/windows/x64/runner/Release').Path
+          $codex = Join-Path $bundle 'codex'
+          New-Item -ItemType Directory -Path $codex | Out-Null
+          $asset = 'codex-x86_64-pc-windows-msvc.exe.tar.gz'
+          $archive = Join-Path $env:RUNNER_TEMP $asset
+          curl.exe -fsSL --retry 2 "https://github.com/openai/codex/releases/download/rust-v0.177.3/$asset" -o $archive
+          if ($LASTEXITCODE -ne 0) { throw 'Codex download failed' }
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ine 'c919838d6e1d056544ff0d9b5e5a32e47e9e6236020d2aebf4bc5ddb07755879') {
+            throw 'Wrong official Codex archive'
+          }
+          tar.exe -xzf $archive -C $codex
+          if ($LASTEXITCODE -ne 0) { throw 'Codex extraction failed' }
+          $exe = Join-Path $codex 'codex-x86_64-pc-windows-msvc.exe'
+          if ((Get-FileHash -Algorithm SHA256 $exe).Hash -ine '93964f27dbf1e66e88abb933a8dc31e8e8985228ed3a12d001edff8753d082c2') {
+            throw 'Wrong native Codex companion'
+          }
+          $lines = Get-ChildItem -File -Recurse $bundle | Sort-Object FullName | ForEach-Object {
+            $relative = [IO.Path]::GetRelativePath($bundle, $_.FullName).Replace('\', '/')
+            "{0}  {1}" -f (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant(), $relative
+          }
+          $lines | Set-Content -Encoding utf8 (Join-Path $bundle 'SHA256SUMS.txt')
+      - name: Upload one layer only
+        uses: actions/upload-artifact@v6
+        id: bundle
+        with:
+          name: BaoCode-Codex-Direct-win-x64
+          path: build/windows/x64/runner/Release/
+          if-no-files-found: error
+          retention-days: 7
+
+  validate:
+    if: github.ref == 'refs/heads/feature/codex-direct'
+    name: Download exact ZIP, extract with Explorer and start
+    needs: windows
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+          pub-cache: true
+      - run: flutter pub get
+      - name: Validate the user-facing Windows ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.windows.outputs.bundle-id }}
+        shell: pwsh
+        run: |
+          if ($env:ARTIFACT_ID -notmatch '^\d+$') { throw 'Missing artifact ID' }
+          $zip = Join-Path $env:RUNNER_TEMP 'BaoCode-Codex-Direct-win-x64.zip'
+          $meta = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ARTIFACT_ID" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Artifact metadata failed' }
+          curl.exe -fsSL -H "Authorization: Bearer $env:GH_TOKEN" "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ARTIFACT_ID/zip" -o $zip
+          if ($LASTEXITCODE -ne 0) { throw 'Artifact download failed' }
+          $digest = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          if ($meta.digest -ine "sha256:$digest") { throw "Unexpected artifact digest ($digest)" }
+          $out = Join-Path $env:RUNNER_TEMP 'preview'
+          New-Item -ItemType Directory -Path $out | Out-Null
+          $shell = New-Object -ComObject Shell.Application
+          $source = $shell.NameSpace($zip)
+          $target = $shell.NameSpace($out)
+          if ($null -eq $source -or $null -eq $target) { throw 'Explorer could not read the ZIP' }
+          $target.CopyHere($source.Items(), 0x414)
+          $manifest = Join-Path $out 'SHA256SUMS.txt'
+          $end = (Get-Date).AddMinutes(5)
+          do {
+            Start-Sleep -Milliseconds 750
+            $lines = @(Get-Content $manifest -ErrorAction SilentlyContinue)
+          } until ($lines.Count -gt 5 -or (Get-Date) -gt $end)
+          if ($lines.Count -le 5) { throw 'No checksum manifest at the archive root' }
+          $verified = $false
+          do {
+            try {
+              foreach ($line in $lines) {
+                $pair = $line -split '  ', 2
+                if ($pair.Count -ne 2 -or $pair[0] -notmatch '^[0-9a-f]{64}$') { throw 'Malformed manifest' }
+                $payload = Join-Path $out $pair[1]
+                if ((Get-FileHash -Algorithm SHA256 $payload -ErrorAction Stop).Hash -ine $pair[0]) { throw 'Unfinished extraction' }
+              }
+              $verified = $true
+            } catch {
+              Start-Sleep -Milliseconds 750
+            }
+          } until ($verified -or (Get-Date) -gt $end)
+          if (!$verified) { throw 'Explorer payload did not match the checksums' }
+          $env:BAOCODE_DATA_DIR = Join-Path $env:RUNNER_TEMP 'baocode-isolated-profile'
+          $appPath = Join-Path $out 'baocode.exe'
+          $process = Start-Process -FilePath $appPath -WorkingDirectory $out -PassThru
+          try {
+            $limit = (Get-Date).AddSeconds(40)
+            do { Start-Sleep -Milliseconds 500; $process.Refresh() } until ($process.HasExited -or $process.MainWindowHandle -ne 0 -or (Get-Date) -gt $limit)
+            if ($process.HasExited -or $process.MainWindowHandle -eq 0) { throw 'BaoCode did not open a window' }
+          } finally {
+            if (!$process.HasExited) { Stop-Process -Id $process.Id }
+          }
+          $engine = Join-Path $out 'codex/codex-x86_64-pc-windows-msvc.exe'
+          dart tool/smoke_codex_direct_stdio.dart $engine
+          if ($LASTEXITCODE -ne 0) { throw 'The bundled native App Server did not initialize' }
+          "Verified GitHub ZIP SHA-256: $digest"
