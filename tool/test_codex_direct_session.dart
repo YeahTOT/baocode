@@ -102,12 +102,30 @@ Future<void> main() async {
   );
   account = 'chatgpt';
   check(
-    await session.sendText('allowed', effort: 'high') == 'first',
+    await session.sendText(
+          'allowed',
+          effort: 'high',
+          images: [
+            (
+              bytes: base64Decode(
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
+              ),
+              mediaType: 'image/png',
+            ),
+          ],
+        ) ==
+        'first',
     'authorized native request',
   );
   check(
     (messages.last['params'] as Map)['effort'] == 'high',
     'the selected official effort is sent over App Server',
+  );
+  final sentInput = (messages.last['params'] as Map)['input'] as List;
+  check(
+    sentInput.last['type'] == 'image' &&
+        (sentInput.last['url'] as String).startsWith('data:image/png;base64,'),
+    'the attachment is sent inline only through the project App Server',
   );
   await session.interrupt('first');
   check(

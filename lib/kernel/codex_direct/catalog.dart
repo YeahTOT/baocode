@@ -4,7 +4,11 @@ import 'rpc.dart';
 enum CodexHostAccount { signedOut, chatgpt, unsupported }
 
 typedef CodexCatalogModel = ({String id, String slug, String label});
-typedef CodexModelTuning = ({List<String> options, String? defaultValue});
+typedef CodexModelTuning = ({
+  List<String> options,
+  String? defaultValue,
+  bool images,
+});
 typedef CodexModelSelection = ({
   CodexCatalogModel model,
   CodexModelTuning? tuning,
@@ -71,22 +75,25 @@ Future<CodexHostCatalog> loadCodexCatalog(
             throw const CodexDirectRpcException('Duplicate Codex model ID.');
           }
           models.add((id: id, slug: slug, label: label));
-          if (item['supportedReasoningEfforts'] case final List options) {
-            final safe = <String>{
+          final modalities = item['inputModalities'];
+          final images = modalities is List && modalities.contains('image');
+          final options = item['supportedReasoningEfforts'];
+          final safe = <String>{
+            if (options is List)
               for (final option in options.take(24))
                 if (option case {'reasoningEffort': final String value}
                     when _effortFormat.hasMatch(value))
                   value,
-            };
-            if (safe.isNotEmpty) {
-              final standard = item['defaultReasoningEffort'];
-              tuning[id] = (
-                options: List<String>.unmodifiable(safe),
-                defaultValue: standard is String && safe.contains(standard)
-                    ? standard
-                    : null,
-              );
-            }
+          };
+          if (safe.isNotEmpty || images) {
+            final standard = item['defaultReasoningEffort'];
+            tuning[id] = (
+              options: List<String>.unmodifiable(safe),
+              defaultValue: standard is String && safe.contains(standard)
+                  ? standard
+                  : null,
+              images: images,
+            );
           }
         }
       }

@@ -48,6 +48,7 @@ Future<void> main() async {
               'model': 'official-gpt',
               'displayName': 'Official GPT',
               'hidden': false,
+              'inputModalities': ['text', 'image'],
               'defaultReasoningEffort': 'medium',
               'supportedReasoningEfforts': [
                 {'reasoningEffort': 'low'},
@@ -96,7 +97,8 @@ Future<void> main() async {
   final effort = catalog.tuning['catalog-gpt']!;
   check(
     effort.options.join(',') == 'low,medium,high' &&
-        effort.defaultValue == 'medium',
+        effort.defaultValue == 'medium' &&
+        effort.images,
     'model efforts come from the official native model catalog',
   );
   cursorCycle = true;

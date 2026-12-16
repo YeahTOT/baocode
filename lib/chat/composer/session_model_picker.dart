@@ -145,14 +145,18 @@ class SessionModelPicker extends StatelessWidget {
   Future<void> _pickDirectCodex(BuildContext context) async {
     final project = session.kernelContext.cwd;
     if (!session.canPickDirectCodex || project == null) return;
-    if (session.draft.images.isNotEmpty) {
+    final picked = await pickDirectModels(context, project);
+    if (picked != null &&
+        session.draft.images.isNotEmpty &&
+        picked.tuning?.images != true &&
+        context.mounted) {
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
           content: Text(
             Localizations.localeOf(context).languageCode == 'zh'
-                ? '此 Codex 版本目前只接受文字。请先移除草稿里的图片。'
-                : 'This Codex build accepts text only. Remove the draft images first.',
+                ? '这个 Codex 模型不支持图片。请选其他模型，或先移除草稿里的图片。'
+                : 'This Codex model does not accept images. Pick another model or remove the draft images.',
           ),
           actions: [
             TextButton(
@@ -164,7 +168,7 @@ class SessionModelPicker extends StatelessWidget {
       );
       return;
     }
-    final picked = await pickDirectModels(context, project);
+
     if (picked != null) {
       session.pickDirectCodexModel(picked.model, tuning: picked.tuning);
     }

@@ -62,7 +62,11 @@ void main() {
                 project = path;
                 return (
                   model: model,
-                  tuning: (options: ['medium', 'high'], defaultValue: 'medium'),
+                  tuning: (
+                    options: ['medium', 'high'],
+                    defaultValue: 'medium',
+                    images: true,
+                  ),
                 );
               },
             ),

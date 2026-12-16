@@ -61,7 +61,7 @@ Future<void> main() async {
     'history is bound, defers output, and loads newest first with a limit',
   );
   check(
-    page.messages.map((m) => m.text).join(',') == 'older,newer',
+    page.messages.map((m) => m.text).join(',') == 'older\n[1 image],newer',
     'show text in chronological order',
   );
   check(page.nextCursor == 'older-page', 'opaque cursor retained');

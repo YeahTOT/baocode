@@ -56,5 +56,7 @@ App Server port.
 The CI SSH and Windows handshakes are signed-out tests. They do not
 verify any particular ChatGPT account or subscription, nor guarantee
 which models a signed-in account is entitled to use. Phone support and
-importing other native Codex/Desktop histories are out of scope; this
-preview intentionally blocks images instead of dropping them.
+importing other native Codex/Desktop histories are out of scope; supported
+models can receive up to four PNG/JPEG/WebP images (2 MiB each) inline
+through the same native App Server. History marks image attachments without
+loading their full bytes. Unsupported inputs are not silently dropped.

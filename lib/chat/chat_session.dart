@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import '../kernel/agent_kernel.dart';
 import '../kernel/codex_direct/catalog.dart';
 import '../kernel/codex_direct/kernel.dart';
+import '../kernel/codex_direct/images.dart';
 import '../kernel/kernel_event.dart';
 import '../kernel/kernel_registry.dart';
 import '../kernel/kernel_types.dart';
@@ -440,7 +441,9 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
     CodexCatalogModel picked, {
     CodexModelTuning? tuning,
   }) {
-    if (!canPickDirectCodex || draft.images.isNotEmpty) return false;
+    if (!canPickDirectCodex ||
+        (draft.images.isNotEmpty && tuning?.images != true))
+      return false;
     if (_kernel case final CodexDirectKernel direct) {
       direct.pickModel(picked, tuning: tuning);
     } else {
@@ -600,7 +603,20 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
     _ => false,
   };
 
-  bool get acceptsImages => _kernel is AcceptsImages;
+  bool get acceptsImages => switch (_kernel) {
+    CodexDirectKernel(:final acceptsNativeImages) => acceptsNativeImages,
+    final kernel => kernel is AcceptsImages,
+  };
+
+  String? directCodexImageIssue(List<ImageAttachment> images) {
+    if (!onDirectCodex || images.isEmpty) return null;
+    if (!acceptsImages)
+      return 'This official Codex model does not accept images.';
+    return codexImageIssue([
+      for (final image in images)
+        (bytes: image.bytes, mediaType: image.mediaType),
+    ]);
+  }
 
   /// What the agent suggests the user send next, at the end of its last
   /// turn (see [ReplySuggestions]): offered while it waits for them, if
@@ -1311,7 +1327,7 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   }) {
     if (message.isEmpty ||
         !canSend ||
-        (onDirectCodex && message.images.isNotEmpty)) {
+        directCodexImageIssue(message.images) != null) {
       return null;
     }
     int? targetIndex;
@@ -1335,6 +1351,7 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
       // Pastes too long to send, kept in files the agent reads; a remote
       // project's agent cannot, and is sent them.
       text: switch (kernelContext.cwd) {
+        _ when onDirectCodex => message.text.trim(),
         final cwd? when RemoteLocation.isRemote(cwd) => message.text.trim(),
         _ => PasteStore.offload(message.text.trim()),
       },
@@ -1343,7 +1360,7 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
       now: now,
       notes: [
         ...notes,
-        ?_imageFilesNote(message.images),
+        if (!onDirectCodex) ?_imageFilesNote(message.images),
         ..._placeNotes(from),
         if (editor != null) ..._editorNotes(editor()),
         if (from != null) ..._suggestionNotes(),

@@ -1704,6 +1704,13 @@ class ChatComposerState extends State<ChatComposer>
     if (_showsStop) return;
     final message = _buildMessage();
     if (message.text.isEmpty && message.images.isEmpty) return;
+    if (widget.session.directCodexImageIssue(message.images)
+        case final issue?) {
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(issue)));
+      return;
+    }
+
     _cancelPolish();
     if (widget.onIntercept case final intercept? when intercept(message)) {
       _pool = {};

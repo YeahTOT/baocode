@@ -10,6 +10,7 @@ import '../kernel_types.dart';
 import 'catalog.dart';
 import 'diff.dart';
 import 'history.dart';
+import 'images.dart';
 import 'native_catalog.dart';
 import 'owned_threads.dart';
 import 'project_runtime.dart';
@@ -81,6 +82,7 @@ final class CodexDirectKernel
   CodexCatalogModel _picked;
   CodexModelTuning? _tuning;
   String? _pickedEffort;
+  bool get acceptsNativeImages => _tuning?.images == true;
 
   @override
   late final ModelSetting effort = _CodexEffort(this);
@@ -349,7 +351,11 @@ final class CodexDirectKernel
       ItemUpserted(
         nextSeq,
         turn.id,
-        UserMessageItem(text: turn.text, sentAt: DateTime.now()),
+        UserMessageItem(
+          text: turn.text,
+          images: turn.images,
+          sentAt: DateTime.now(),
+        ),
       ),
     );
     unawaited(_work = _start(turn));
@@ -358,10 +364,8 @@ final class CodexDirectKernel
   Future<void> _start(KernelTurn turn) async {
     try {
       final cwd = _context.cwd;
-      if (cwd == null || turn.images.isNotEmpty) {
-        throw const CodexDirectRpcException(
-          'Official Codex needs a project and text input.',
-        );
+      if (cwd == null) {
+        throw const CodexDirectRpcException('Official Codex needs a project.');
       }
       final session = await _ensureBound();
       if (_disposed || _clientTurn != turn.id) return;
@@ -376,8 +380,19 @@ final class CodexDirectKernel
           'This official model is no longer listed. Choose an available model in a new chat.',
         );
       }
-      final text = [turn.text, ...turn.notes].join('\n\n');
-      final id = await session.sendText(text, effort: _effectiveEffort);
+      if (!acceptsNativeImages && turn.images.isNotEmpty) {
+        throw const CodexDirectRpcException(
+          'This official Codex model does not accept images. The message was not sent.',
+        );
+      }
+      final id = await session.sendText(
+        turn.text,
+        effort: _effectiveEffort,
+        images: [
+          for (final image in turn.images)
+            (bytes: image.bytes, mediaType: image.mediaType),
+        ],
+      );
       if (_accountTag case final tag?) {
         try {
           await CodexHistoryProfile.current.threads.keep(

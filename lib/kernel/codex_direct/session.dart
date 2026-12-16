@@ -1,4 +1,7 @@
+import 'dart:isolate';
+
 import 'catalog.dart';
+import 'images.dart';
 import 'route.dart';
 import 'rpc.dart';
 
@@ -75,19 +78,28 @@ final class CodexDirectSession {
 
   /// Send once. Revalidate the host login and effective project route as
   /// close as possible to the send. A failed request must not be replayed.
-  Future<String> sendText(String text, {String? effort}) async {
+  Future<String> sendText(
+    String text, {
+    String? effort,
+    List<CodexImage> images = const [],
+  }) async {
     if (_uncertain) {
       throw const CodexDirectRpcException(
         'The last Codex send is unconfirmed. Reopen this conversation before sending again.',
       );
     }
-    if (_sending || _activeTurn != null || text.trim().isEmpty) {
+    if (_sending ||
+        _activeTurn != null ||
+        (text.trim().isEmpty && images.isEmpty)) {
       throw const CodexDirectRpcException(
         'Codex already has an active turn or the input is empty.',
       );
     }
     _sending = true;
     try {
+      final nativeImages = images.isEmpty
+          ? const <Map<String, Object?>>[]
+          : await Isolate.run(() => encodeCodexImageInput(images));
       await _requireOfficialChatGpt(_rpc, _cwd);
       await _verifyIdentity?.call();
       try {
@@ -97,7 +109,8 @@ final class CodexDirectSession {
           'model': _model,
           'effort': ?effort,
           'input': [
-            {'type': 'text', 'text': text},
+            if (text.trim().isNotEmpty) {'type': 'text', 'text': text},
+            ...nativeImages,
           ],
         });
         if (response['turn'] case {'id': final String turnId}

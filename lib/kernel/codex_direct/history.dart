@@ -48,8 +48,20 @@ Future<CodexHistoryPage> readCodexTextHistory(
             for (final entry in content)
               if (entry case {'type': 'text', 'text': final String text}) text,
           ].join('\n');
-          if (text.isNotEmpty) {
-            messages.add((id: id, turnId: turnId, user: true, text: text));
+          final imageCount = content
+              .whereType<Map>()
+              .where(
+                (input) =>
+                    input['type'] == 'image' || input['type'] == 'localImage',
+              )
+              .length;
+          if (text.isNotEmpty || imageCount > 0) {
+            final visible = [
+              if (text.isNotEmpty) text,
+              if (imageCount > 0)
+                '[${imageCount == 1 ? '1 image' : '$imageCount images'}]',
+            ].join('\n');
+            messages.add((id: id, turnId: turnId, user: true, text: visible));
           }
         case {'type': 'agentMessage', 'text': final String text}:
           messages.add((id: id, turnId: turnId, user: false, text: text));

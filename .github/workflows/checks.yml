@@ -61,6 +61,7 @@ jobs:
           dart tool/test_codex_direct_route.dart
           dart tool/test_codex_direct_catalog.dart
           dart tool/test_codex_direct_session.dart
+          dart tool/test_codex_direct_images.dart
           dart tool/test_codex_direct_history.dart
           dart tool/test_codex_direct_diff.dart
           dart tool/test_codex_direct_usage.dart
