@@ -1,3 +1,6 @@
+// Runs on a standalone Dart SDK without Flutter package resolution.
+// ignore_for_file: avoid_relative_lib_imports
+
 // Takes a checksum-verified official Codex binary; never uses ambient login.
 import 'dart:async';
 import 'dart:io';

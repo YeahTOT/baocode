@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import '../../lib/models/codex/codex_service.dart';
-import '../../lib/models/model_provider.dart';
-import '../../lib/models/model_runtime.dart';
+import 'package:baocode/models/codex/codex_service.dart';
+import 'package:baocode/models/model_provider.dart';
+import 'package:baocode/models/model_runtime.dart';
 
 void main() {
   const provider = ModelProvider(

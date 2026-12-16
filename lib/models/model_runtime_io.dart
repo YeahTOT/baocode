@@ -281,7 +281,6 @@ Future<Map<String, String>> providerLaunchEnvironment(
 Future<void> stopModelProxy() async {
   // What was kept of the calls but not yet written.
   UsageLedger.current.flush();
-  _codex.close();
   _antigravity.close();
   await _proxy.close();
 }

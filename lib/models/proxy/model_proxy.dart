@@ -15,7 +15,6 @@ import '../../usage/usage_trace.dart';
 import '../antigravity/antigravity_accounts_io.dart';
 import '../antigravity/antigravity_api.dart';
 import '../codex/codex_accounts_io.dart';
-import '../codex/codex_service.dart' show legacyChatGptRouteDisabled;
 import '../codex/codex_api.dart';
 import '../codex/codex_service.dart';
 import '../launch_environment.dart';
