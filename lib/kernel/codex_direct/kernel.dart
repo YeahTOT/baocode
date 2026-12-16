@@ -10,6 +10,7 @@ import '../kernel_types.dart';
 import 'catalog.dart';
 import 'diff.dart';
 import 'history.dart';
+import 'interactions.dart';
 import 'native_catalog.dart';
 import 'owned_threads.dart';
 import 'project_runtime.dart';
@@ -109,6 +110,8 @@ final class CodexDirectKernel
   final _seen = <String>{};
   final _offsets = <String, int>{};
   final _approvals = <String, Object>{};
+  final _questions = <String, (Object, List<CodexQuestion>)>{};
+  final _fileEdits = <String, List<String>>{};
   final _patchItems = <String>{};
   CodexDiffPreviewState _diff = CodexDiffPreviewState();
   final _commands = <String, (String, String)>{};
@@ -679,6 +682,23 @@ final class CodexDirectKernel
           _commands[id] = (command, '');
           _command(id, command, '', CommandStatus.running);
         }
+        if (params
+            case {
+              'turnId': final String turn,
+              'item': {
+                'type': 'fileChange',
+                'id': final String id,
+                'changes': final List changes,
+              },
+            }
+            when turn == _nativeTurn && _fileEdits.length < 64) {
+          _fileEdits[id] = [
+            for (final entry in changes.take(12))
+              if (entry case {'path': final String path}
+                  when path.length <= 1024)
+                path,
+          ];
+        }
       case 'item/commandExecution/outputDelta':
         if (params
             case {
@@ -759,7 +779,8 @@ final class CodexDirectKernel
     final params = message['params'];
     final command = method == 'item/commandExecution/requestApproval';
     final file = method == 'item/fileChange/requestApproval';
-    if (!command && !file) {
+    final question = method == 'item/tool/requestUserInput';
+    if (!command && !file && !question) {
       rpc.replyUnsupported(id);
       return;
     }
@@ -768,6 +789,47 @@ final class CodexDirectKernel
         params is! Map ||
         params['threadId'] != _thread ||
         params['turnId'] != _nativeTurn) {
+      rpc.reply(id, question ? {'answers': {}} : {'decision': 'decline'});
+      return;
+    }
+    if (question) {
+      final prompts = parseCodexQuestions(params);
+      if (prompts == null || _questions.length >= 8) {
+        rpc.reply(id, {'answers': {}});
+        return;
+      }
+      final key = 'native-question:${id.runtimeType}:$id';
+      if (_questions.containsKey(key)) return;
+      _questions[key] = (id, prompts);
+      emit(
+        InteractionRequested(
+          nextSeq,
+          QuestionRequest(
+            id: key,
+            title: 'Codex needs your input',
+            questions: [
+              for (final prompt in prompts)
+                Question(
+                  prompt: prompt.prompt,
+                  header: prompt.header,
+                  allowOther: prompt.other,
+                  options: [
+                    for (final option in prompt.options)
+                      QuestionOption(
+                        option.label,
+                        description: option.description,
+                      ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      );
+      return;
+    }
+    // A permanent grant is not the same thing as a file-change approval.
+    if ((file && params['grantRoot'] != null) ||
+        (command && params['command'] is! String)) {
       rpc.reply(id, {'decision': 'decline'});
       return;
     }
@@ -786,9 +848,14 @@ final class CodexDirectKernel
           reason: params['reason'] is String
               ? params['reason'] as String
               : null,
-          preview: command && params['command'] is String
+          preview: command
               ? CommandPreview(params['command'] as String)
-              : null,
+              : switch (_fileEdits[params['itemId']]) {
+                  final files? when files.isNotEmpty => TextPreview(
+                    files.join('\n'),
+                  ),
+                  _ => null,
+                },
         ),
       ),
     );
@@ -796,6 +863,20 @@ final class CodexDirectKernel
 
   @override
   void answer(String requestId, InteractionAnswer answer) {
+    final requested = _questions.remove(requestId);
+    if (requested != null) {
+      final rpc = _runtime?.connection.rpc;
+      if (rpc != null && !rpc.isClosed) {
+        rpc.reply(
+          requested.$1,
+          answer is QuestionAnswer && !answer.skipped
+              ? codexQuestionAnswers(requested.$2, answer.picks)
+              : {'answers': {}},
+        );
+      }
+      emit(InteractionResolved(nextSeq, requestId));
+      return;
+    }
     final id = _approvals.remove(requestId);
     final rpc = _runtime?.connection.rpc;
     if (id == null || rpc == null || rpc.isClosed) return;
@@ -838,10 +919,12 @@ final class CodexDirectKernel
   void _end({required bool interrupted}) {
     final id = _clientTurn;
     if (id == null) return;
-    for (final key in _approvals.keys) {
+    for (final key in [..._approvals.keys, ..._questions.keys]) {
       emit(InteractionResolved(nextSeq, key));
     }
     _approvals.clear();
+    _questions.clear();
+    _fileEdits.clear();
     _offsets.clear();
     _diff = CodexDiffPreviewState();
     _patchItems.clear();
