@@ -3,6 +3,7 @@ import 'package:baocode/chat/composer/composer_picker.dart';
 import 'package:baocode/chat/composer/session_model_picker.dart';
 import 'package:baocode/l10n/app_localizations.dart';
 import 'package:baocode/theme/app_theme.dart';
+import 'package:baocode/workspace/workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:baocode/kernel/agent_kernel.dart';
 import 'package:baocode/kernel/codex_direct/kernel.dart';
@@ -76,5 +77,17 @@ void main() {
     expect(session.kernel.id, codexDirectKernelId);
     expect(find.text('Official GPT'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  test('selecting Codex does not default a later independent chat to it', () {
+    const project = Project('Fixture', '/fixture');
+    final workspace = Workspace(projects: const [project]);
+    addTearDown(workspace.dispose);
+    final first = workspace.startAgent(project);
+    expect(first.session.pickDirectCodexModel(model), isTrue);
+    expect(workspace.preferredKernel.id, isNot(codexDirectKernelId));
+    final next = workspace.startAgent(project);
+    expect(next, isNot(same(first)));
+    expect(next.session.kernel.id, isNot(codexDirectKernelId));
   });
 }

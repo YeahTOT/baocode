@@ -1307,8 +1307,9 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   }) {
     if (message.isEmpty ||
         !canSend ||
-        (onDirectCodex && message.images.isNotEmpty))
+        (onDirectCodex && message.images.isNotEmpty)) {
       return null;
+    }
     int? targetIndex;
     final isAgentMessage = message.text.trimLeft().startsWith('<agent-message');
     if (!isAgentMessage && _editBeforeIds != null) {

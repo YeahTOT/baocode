@@ -65,8 +65,9 @@ Future<void> main() async {
     onServerRequest: (_) {},
   );
   login = CodexDeviceLogin(rpc, '/project');
-  if (methods.isNotEmpty)
+  if (methods.isNotEmpty) {
     throw StateError('Sign-in started before user action.');
+  }
   final challenge = await login.start();
   if (challenge.code != 'ABCD-EFGH' ||
       await challenge.outcome != DeviceLoginOutcome.signedIn) {

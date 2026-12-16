@@ -80,8 +80,9 @@ final class CodexDirectRpc {
 
   void replyUnsupported(Object id) {
     _ensureOpen();
-    if (id is! String && id is! int)
+    if (id is! String && id is! int) {
       throw ArgumentError('Invalid App Server request ID.');
+    }
     _write(
       _encode({
         'id': id,

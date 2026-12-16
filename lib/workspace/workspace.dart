@@ -3664,7 +3664,9 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     if (snapshot == before) return;
     var changed = _keepChoices(thread, snapshot);
     // Picked for an agent of the app's own (a bot's): its alone.
-    if (before != null && !isAppFolder(thread.project.path)) {
+    if (before != null &&
+        !isAppFolder(thread.project.path) &&
+        !thread.session.onDirectCodex) {
       // Picked for this agent: the next new one starts with it too.
       if (before.kernel != snapshot.kernel) {
         _preferredKernel = thread.kernel;
@@ -4112,6 +4114,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     for (final thread in _threads) {
       if (thread.project == project &&
           _isUntouched(thread) &&
+          !thread.session.onDirectCodex &&
           !_hasPane(thread)) {
         return thread;
       }

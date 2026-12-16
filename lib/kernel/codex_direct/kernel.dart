@@ -26,7 +26,7 @@ KernelDescriptor directCodexDescriptor(CodexCatalogModel model) =>
 final class CodexDirectKernel
     with KernelEventSource
     implements AgentKernel, SelectsModel {
-  CodexDirectKernel(this._context, CodexCatalogModel picked) : _picked = picked;
+  CodexDirectKernel(this._context, this._picked);
 
   final KernelContext _context;
   CodexCatalogModel _picked;
