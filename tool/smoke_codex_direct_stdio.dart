@@ -59,6 +59,23 @@ Future<void> main(List<String> args) async {
     stdout.writeln('Official App Server initialized over stdio (signed out).');
   } finally {
     await connection?.close();
-    await scratch.delete(recursive: true);
+    await _deleteScratch(scratch);
+  }
+}
+
+// Windows can keep a short-lived filesystem handle after the process exits.
+Future<void> _deleteScratch(Directory directory) async {
+  for (var attempt = 0; ; attempt++) {
+    try {
+      await directory.delete(recursive: true);
+      return;
+    } on FileSystemException catch (error) {
+      if (!Platform.isWindows ||
+          error.osError?.errorCode != 32 ||
+          attempt >= 19) {
+        rethrow;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
   }
 }
