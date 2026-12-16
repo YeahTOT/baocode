@@ -6,7 +6,8 @@ import 'dart:async';
 import 'dart:io';
 
 import '../lib/kernel/codex_direct/rpc.dart';
-import '../lib/kernel/codex_direct/route.dart';
+import '../lib/kernel/codex_direct/catalog.dart';
+import '../lib/kernel/codex_direct/connection.dart';
 
 Future<void> main(List<String> args) async {
   if (args.length != 1 && (args.length != 2 || args[1] != '--custom-route')) {
@@ -19,8 +20,7 @@ Future<void> main(List<String> args) async {
     throw ArgumentError('The Codex CLI path must be absolute and exist.');
   }
   final scratch = await Directory.systemTemp.createTemp('bao-codex-smoke-');
-  Process? process;
-  CodexDirectRpc? rpc;
+  CodexHostConnection? connection;
   StreamSubscription<List<int>>? errors;
   try {
     final home = await Directory('${scratch.path}/home').create();
@@ -31,7 +31,7 @@ Future<void> main(List<String> args) async {
         'chatgpt_base_url = "https://example.invalid/backend-api/"\n',
       );
     }
-    final p = process = await Process.start(
+    final process = await Process.start(
       binary.path,
       ['app-server', '--listen', 'stdio://'],
       workingDirectory: scratch.path,
@@ -46,47 +46,37 @@ Future<void> main(List<String> args) async {
         if (Platform.environment['TEMP'] case final temp?) 'TEMP': temp,
       },
     );
-    errors = p.stderr.listen((_) {});
-    final client = rpc = CodexDirectRpc(
-      stdout: p.stdout,
-      send: p.stdin.add,
+    errors = process.stderr.listen((_) {});
+    final host = connection = await connectCodexHost(
+      stdout: process.stdout,
+      send: process.stdin.add,
       onEvent: (_) {},
       onServerRequest: (_) => throw StateError('Unexpected server request.'),
+      terminate: () async {
+        try {
+          await process.stdin.close().timeout(const Duration(seconds: 2));
+          await process.exitCode.timeout(const Duration(seconds: 2));
+        } on Object {
+          process.kill();
+          await process.exitCode.timeout(const Duration(seconds: 5));
+        }
+      },
     );
-    final info = await client.request('initialize', {
-      'clientInfo': {'name': 'bao_codex_smoke', 'version': '0.1.0'},
-      'capabilities': {'experimentalApi': true},
-    });
-    if (info['userAgent'] is! String) {
-      throw StateError('Official App Server did not initialize.');
-    }
-    client.notify('initialized');
     try {
-      await requireStockCodexRoute(client, scratch.path);
+      final catalog = await loadCodexCatalog(host.rpc, scratch.path);
+      if (catalog.account != CodexHostAccount.signedOut ||
+          catalog.models.isNotEmpty) {
+        throw StateError('Expected a fresh signed-out official runtime.');
+      }
       if (customRoute) throw StateError('An overridden route was accepted.');
     } on CodexDirectRpcException catch (error) {
       if (!customRoute || !error.message.contains('stock Codex')) rethrow;
       stdout.writeln('Official App Server custom route refused before login.');
       return;
     }
-    final account = await client.request('account/read', {
-      'refreshToken': false,
-    });
-    if (!account.containsKey('account') || account['account'] != null) {
-      throw StateError('Expected a fresh signed-out official runtime.');
-    }
     stdout.writeln('Official App Server initialized over stdio (signed out).');
   } finally {
-    rpc?.close();
-    if (process != null) {
-      try {
-        await process.stdin.close().timeout(const Duration(seconds: 2));
-        await process.exitCode.timeout(const Duration(seconds: 2));
-      } on Object {
-        process.kill();
-        await process.exitCode.timeout(const Duration(seconds: 5));
-      }
-    }
+    await connection?.close();
     await errors?.cancel();
     await scratch.delete(recursive: true);
   }

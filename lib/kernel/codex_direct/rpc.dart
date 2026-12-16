@@ -39,6 +39,7 @@ final class CodexDirectRpc {
   static const _maxInFlight = 64;
 
   Future<void> get closed => _closed.future;
+  bool get isClosed => _closed.isCompleted;
 
   /// Assigns an ID before sending. No timeout or disconnect is retried here:
   /// the App Server might already have accepted the original turn.
