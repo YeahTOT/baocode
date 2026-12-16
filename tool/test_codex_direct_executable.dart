@@ -21,7 +21,7 @@ Future<void> main() async {
       projectCwd: project.path,
       sha256Digest: digest,
     );
-    if (allowed != installedBinary.absolute.path) {
+    if (allowed != await installedBinary.resolveSymbolicLinks()) {
       throw StateError('Verified executable was not resolved.');
     }
     for (final (path, expectedDigest) in [
