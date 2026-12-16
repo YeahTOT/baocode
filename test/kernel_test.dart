@@ -9134,7 +9134,8 @@ exec /usr/bin/env "\$@"
 
     test('registry offers Codex only in opt-in builds', () {
       const enabled = bool.fromEnvironment('BAOCODE_CODEX_PREVIEW');
-      final descriptors = KernelRegistry.all.where(
+      // The shared Flutter test harness replaces `all` with scripted kernels.
+      final descriptors = KernelRegistry.defaultKernels.where(
         (kernel) => kernel.id == 'codex',
       );
       expect(descriptors.length, enabled ? 1 : 0);

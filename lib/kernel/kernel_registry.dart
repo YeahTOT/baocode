@@ -57,10 +57,13 @@ abstract final class KernelRegistry {
     },
   );
 
-  static List<KernelDescriptor> _all = [
+  /// The app's compiled-in choices, before a test overrides the registry.
+  static final defaultKernels = List<KernelDescriptor>.unmodifiable([
     claudeCode,
     if (const bool.fromEnvironment('BAOCODE_CODEX_PREVIEW')) codex,
-  ];
+  ]);
+
+  static List<KernelDescriptor> _all = defaultKernels;
 
   static List<KernelDescriptor> get all => _all;
 

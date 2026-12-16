@@ -27,6 +27,23 @@ jobs:
       - run: dart tool/test_codex_discovery.dart
       - run: dart tool/test_codex_windows_executable.dart
       - run: flutter test test/kernel_test.dart --dart-define=BAOCODE_CODEX_PREVIEW=true --plain-name 'Codex adapter'
+      - name: Compile this revision's Linux SSH servers
+        shell: bash
+        run: |
+          dart run tool/build_remote_server.dart --out build/codex-preview-remote
+          test -s build/codex-preview-remote/VERSION
+          for arch in x64 arm64 riscv64; do
+            test -s "build/codex-preview-remote/baocode-server-linux-$arch"
+          done
+      - uses: actions/upload-artifact@v6
+        with:
+          name: BaoCode-Codex-Preview-SSH-servers
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            build/codex-preview-remote/VERSION
+            build/codex-preview-remote/baocode-server-linux-*
+            !build/codex-preview-remote/*.gz
 
   windows-preview:
     name: Windows x64 preview bundle
@@ -53,11 +70,15 @@ jobs:
       - name: Compile the opt-in Windows app
         shell: pwsh
         run: flutter build windows --release --dart-define=BAOCODE_CODEX_PREVIEW=true
+      - uses: actions/download-artifact@v5
+        with:
+          name: BaoCode-Codex-Preview-SSH-servers
+          path: build/windows/x64/runner/Release/remote
       - name: Archive without installing
         shell: pwsh
         run: |
           $bundle = 'build\windows\x64\runner\Release'
-          foreach ($required in @('baocode.exe', 'flutter_windows.dll', 'data\app.so', 'data\flutter_assets')) {
+          foreach ($required in @('baocode.exe', 'flutter_windows.dll', 'data\app.so', 'data\flutter_assets', 'remote\VERSION', 'remote\baocode-server-linux-x64', 'remote\baocode-server-linux-arm64', 'remote\baocode-server-linux-riscv64')) {
             if (-not (Test-Path -LiteralPath (Join-Path $bundle $required))) {
               throw "Release bundle missing $required"
             }
