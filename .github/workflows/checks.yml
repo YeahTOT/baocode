@@ -86,6 +86,10 @@ jobs:
           flutter test test/models/codex_direct_wiring_test.dart
           flutter test test/codex_model_entry_test.dart
           flutter test test/codex_owned_catalog_test.dart
+      - name: Verify existing chats and configured API providers
+        if: github.ref == 'refs/heads/feature/codex-direct'
+        run: |
+          flutter test test/models/models_test.dart test/models/codex_test.dart test/chat/model_picker_test.dart test/composer_test.dart test/kernel_ui_test.dart test/workspace_test.dart
       # The files changed alone: many older ones are not formatted yet.
       - name: Format the Dart files changed
         if: github.event_name == 'pull_request'
