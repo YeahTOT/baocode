@@ -61,13 +61,8 @@ final class CodexDirectKernel
         LoadsHistory,
         ReportsContext,
         ReportsUsage {
-  CodexDirectKernel(
-    this._context,
-    this._picked, {
-    this.restored,
-    CodexModelTuning? tuning,
-  }) : _tuning = tuning,
-       _thread = restored?.id;
+  CodexDirectKernel(this._context, this._picked, {this.restored, this._tuning})
+    : _thread = restored?.id;
 
   final KernelContext _context;
   final CodexOwnedThread? restored;
@@ -90,7 +85,9 @@ final class CodexDirectKernel
   String? get _rememberedEffort =>
       _pickedEffort ??
       _context.settings[modelSettingKey(KernelChoiceKind.effort, _picked.id)] ??
-      (restored == null ? null : _context.settings[KernelChoiceKind.effort]);
+      (restored == null
+          ? null
+          : _context.settings[KernelChoiceKind.effort.name]);
 
   String? get _effectiveEffort {
     final wanted = _rememberedEffort;
@@ -916,8 +913,9 @@ final class _CodexEffort implements ModelSetting {
   @override
   void select(String model, String id) {
     if (model != kernel._picked.id ||
-        kernel._tuning?.options.contains(id) != true)
+        kernel._tuning?.options.contains(id) != true) {
       return;
+    }
     kernel._pickedEffort = id;
     kernel.emitInfoChanged();
   }
