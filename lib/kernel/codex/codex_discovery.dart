@@ -29,6 +29,39 @@ final class CodexDiscovery {
   final CodexRpc _rpc;
   static const _timeout = Duration(seconds: 8);
 
+  /// A ChatGPT account can also authenticate a host-configured gateway.
+  /// Check both the effective project config and the selected provider,
+  /// without retaining or displaying config values returned by the server.
+  Future<bool> usesOfficialChatGptRoute(String? cwd) async {
+    final result = await _rpc.request('config/read', {
+      'cwd': ?cwd,
+      'includeLayers': false,
+    }, timeout: _timeout);
+    final config = result['config'];
+    if (config is! Map ||
+        (config['model_provider'] != null &&
+            config['model_provider'] != 'openai') ||
+        !config.containsKey('openai_base_url') ||
+        config['openai_base_url'] != null ||
+        config['chatgpt_base_url'] != 'https://chatgpt.com/backend-api/') {
+      return false;
+    }
+    final listing = await _rpc.request(
+      'modelProvider/list',
+      const {},
+      timeout: _timeout,
+    );
+    final rows = listing['data'];
+    if (listing['defaultProviderId'] != 'openai' || rows is! List) return false;
+    final openai = rows.whereType<Map>().where((row) => row['id'] == 'openai');
+    if (openai.length != 1) return false;
+    final provider = openai.single;
+    final settings = provider['settings'];
+    return provider['baseUrl'] == null &&
+        settings is Map &&
+        settings['type'] == 'openai';
+  }
+
   Future<List<CodexModel>> models() async {
     final byId = <String, CodexModel>{};
     final seen = <String>{};

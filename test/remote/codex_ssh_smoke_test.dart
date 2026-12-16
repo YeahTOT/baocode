@@ -61,8 +61,10 @@ void main() {
       final session = CodexSession(rpc, cwd: cwd);
       addTearDown(session.close);
       await session.initialize();
-      final account = await CodexDiscovery(rpc).account();
+      final discovery = CodexDiscovery(rpc);
+      final account = await discovery.account();
       expect(account.kind, CodexAccountKind.signedOut);
+      expect(await discovery.usesOfficialChatGptRoute(cwd), isTrue);
       expect(session.threadId, isNull);
     },
     skip: fixture == null || port == null,

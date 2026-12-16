@@ -9172,6 +9172,8 @@ exec /usr/bin/env "\$@"
         'initialize',
         'initialized',
         'account/read',
+        'config/read',
+        'modelProvider/list',
         'model/list',
       ]);
       expect(live.effort.selected, 'medium');
@@ -9190,7 +9192,11 @@ exec /usr/bin/env "\$@"
       final thread = fixture.written.firstWhere(
         (f) => f['method'] == 'thread/start',
       );
-      expect(thread['params'], {'model': 'host-model', 'cwd': '/project'});
+      expect(thread['params'], {
+        'model': 'host-model',
+        'cwd': '/project',
+        'modelProvider': 'openai',
+      });
       final turn = fixture.written.firstWhere(
         (f) => f['method'] == 'turn/start',
       );
@@ -9246,6 +9252,22 @@ class _FakeServer implements CodexTransport {
         'account': {'type': accountType},
         'requiresOpenaiAuth': true,
       },
+      'config/read' => {
+        'config': {
+          'model_provider': null,
+          'openai_base_url': null,
+          'chatgpt_base_url': 'https://chatgpt.com/backend-api/',
+        },
+      },
+      'modelProvider/list' => {
+        'defaultProviderId': 'openai',
+        'data': [
+          {
+            'id': 'openai',
+            'settings': {'type': 'openai'},
+          },
+        ],
+      },
       'model/list' => {
         'data': [
           {
@@ -9265,7 +9287,7 @@ class _FakeServer implements CodexTransport {
         },
       },
       'thread/start' => {
-        'thread': {'id': 'th'},
+        'thread': {'id': 'th', 'modelProvider': 'openai'},
       },
       'turn/start' => {
         'turn': {'id': 'st1'},

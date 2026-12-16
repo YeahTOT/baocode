@@ -82,5 +82,52 @@ Future<void> main() async {
     },
   });
   check((await limits).single.durationMinutes == 300, 'Lost quota window');
+  final direct = discovery.usesOfficialChatGptRoute('/project');
+  final config = await at(wire, 5, 'config/read');
+  check(
+    (config['params'] as Map)['cwd'] == '/project' &&
+        (config['params'] as Map)['includeLayers'] == false,
+    'Route check did not read just the project’s effective config',
+  );
+  const stock = {
+    'model_provider': null,
+    'openai_base_url': null,
+    'chatgpt_base_url': 'https://chatgpt.com/backend-api/',
+  };
+  reply(wire, config, {'config': stock});
+  reply(wire, await at(wire, 6, 'modelProvider/list'), {
+    'defaultProviderId': 'openai',
+    'data': [
+      {
+        'id': 'openai',
+        'settings': {'type': 'openai'},
+      },
+    ],
+  });
+  check(await direct, 'Stock official route was refused');
+  var index = 7;
+  for (final config in [
+    {...stock, 'model_provider': 'fixture-custom'},
+    {...stock, 'openai_base_url': 'https://proxy.invalid/v1'},
+    {...stock, 'chatgpt_base_url': 'https://chatgpt.com.proxy.invalid/'},
+    {'chatgpt_base_url': 'https://chatgpt.com/backend-api/'},
+  ]) {
+    final test = discovery.usesOfficialChatGptRoute('/project');
+    reply(wire, await at(wire, index++, 'config/read'), {'config': config});
+    check(!await test, 'Unverified or overridden route was accepted');
+  }
+  final listedOverride = discovery.usesOfficialChatGptRoute('/project');
+  reply(wire, await at(wire, index++, 'config/read'), {'config': stock});
+  reply(wire, await at(wire, index++, 'modelProvider/list'), {
+    'defaultProviderId': 'openai',
+    'data': [
+      {
+        'id': 'openai',
+        'baseUrl': 'https://proxy.invalid/v1',
+        'settings': {'type': 'openai'},
+      },
+    ],
+  });
+  check(!await listedOverride, 'Provider endpoint override was accepted');
   rpc.close();
 }

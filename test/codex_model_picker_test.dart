@@ -8,6 +8,7 @@ import 'package:baocode/kernel/agent_kernel.dart';
 import 'package:baocode/kernel/codex/codex_kernel.dart';
 import 'package:baocode/kernel/codex/codex_transport.dart';
 import 'package:baocode/kernel/mock/mock_kernels.dart';
+import 'package:baocode/kernel/kernel_types.dart';
 import 'package:baocode/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +16,8 @@ import 'package:flutter_test/flutter_test.dart';
 class _RecordingCodex implements CodexTransport {
   final _out = StreamController<Map<String, Object?>>.broadcast(sync: true);
   final writes = <Map<String, Object?>>[];
+  String? endpoint;
+  String threadProvider = 'openai';
 
   @override
   Stream<Map<String, Object?>> get messages => _out.stream;
@@ -29,13 +32,29 @@ class _RecordingCodex implements CodexTransport {
         'account': {'type': 'chatgpt'},
         'requiresOpenaiAuth': true,
       },
+      'config/read' => {
+        'config': {
+          'model_provider': null,
+          'openai_base_url': endpoint,
+          'chatgpt_base_url': 'https://chatgpt.com/backend-api/',
+        },
+      },
+      'modelProvider/list' => {
+        'defaultProviderId': 'openai',
+        'data': [
+          {
+            'id': 'openai',
+            'settings': {'type': 'openai'},
+          },
+        ],
+      },
       'model/list' => {
         'data': [
           {'model': 'host-gpt', 'displayName': 'Project GPT'},
         ],
       },
       'thread/start' => {
-        'thread': {'id': 'test-thread'},
+        'thread': {'id': 'test-thread', 'modelProvider': threadProvider},
       },
       'turn/start' => {
         'turn': {'id': 'test-turn'},
@@ -106,6 +125,8 @@ void main() {
         'initialize',
         'initialized',
         'account/read',
+        'config/read',
+        'modelProvider/list',
         'model/list',
       ]);
       chat.send(const ComposerMessage(text: 'hello'));
@@ -116,6 +137,38 @@ void main() {
       );
       expect((sent['params'] as Map)['model'], 'host-gpt');
       expect(chat.pickerModels!.options, chat.models!.options);
+    },
+  );
+
+  test(
+    'preview blocks the host endpoint override before listing models',
+    () async {
+      server.endpoint = 'http://127.0.0.1:1';
+      final live = codex.create(project);
+      addTearDown(live.dispose);
+      live.send(const KernelTurn(id: 'blocked', text: 'Do not forward'));
+      await pumpEventQueue();
+      expect(live.health.message, contains('Nothing was sent'));
+      expect(server.writes.map((m) => m['method']), [
+        'initialize',
+        'initialized',
+        'account/read',
+        'config/read',
+      ]);
+    },
+  );
+
+  test(
+    'a GPT-looking choice cannot send a turn on a different thread provider',
+    () async {
+      server.threadProvider = 'fixture-custom';
+      final live = codex.create(project);
+      addTearDown(live.dispose);
+      live.send(const KernelTurn(id: 'blocked', text: 'Do not forward'));
+      await pumpEventQueue();
+      expect(live.health.message, contains('Nothing was sent'));
+      expect(server.writes.last['method'], 'thread/start');
+      expect(live.sessionId, isNull);
     },
   );
 
@@ -153,6 +206,8 @@ void main() {
       'initialize',
       'initialized',
       'account/read',
+      'config/read',
+      'modelProvider/list',
       'model/list',
     ]);
   });

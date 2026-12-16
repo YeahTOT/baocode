@@ -66,7 +66,12 @@ class CodexKernel
 
   void _bind(CodexTransport transport, {String? cwd, String? resumeId}) {
     final rpc = _rpc = CodexRpc(transport);
-    _session = CodexSession(rpc, cwd: cwd, resumeId: resumeId);
+    _session = CodexSession(
+      rpc,
+      cwd: cwd,
+      resumeId: resumeId,
+      requiredModelProvider: _launch == null ? null : 'openai',
+    );
     _subscription = rpc.events.listen(
       _receive,
       onDone: () => _fail('Codex App Server disconnected. Reopen the chat.'),
@@ -113,6 +118,12 @@ class CodexKernel
         );
         return false;
       }
+      if (!await _officialRoute(discovery)) {
+        _fail(_routeUnavailable);
+        return false;
+      }
+      if (_disposed || _health.status == KernelHealthStatus.failed)
+        return false;
       final models = await discovery.models();
       if (_disposed || _health.status == KernelHealthStatus.failed)
         return false;
@@ -356,6 +367,19 @@ class CodexKernel
     }
   }
 
+  static const _routeUnavailable =
+      'Codex is not using the verified official ChatGPT route on this project’s '
+      'host. Check the CLI provider and endpoint settings. Nothing was sent.';
+
+  Future<bool> _officialRoute(CodexDiscovery discovery) async {
+    try {
+      return await discovery.usesOfficialChatGptRoute(_cwd);
+    } on Object {
+      // Older servers or incomplete responses cannot establish the route.
+      return false;
+    }
+  }
+
   Future<void> _start(KernelTurn turn) async {
     try {
       if (_launch != null && !await _connect()) return;
@@ -366,6 +390,16 @@ class CodexKernel
       }
       final session = _session!;
       await session.openThread(model.selected);
+      if (_disposed || _turn != turn.id) return;
+      if (_launch != null) {
+        final discovery = CodexDiscovery(_rpc!);
+        final account = await discovery.account();
+        if (account.kind != CodexAccountKind.chatgpt ||
+            !await _officialRoute(discovery)) {
+          _fail(_routeUnavailable);
+          return;
+        }
+      }
       if (_disposed || _turn != turn.id) return;
       if (_cancelRequested) {
         _endTurn(turn.id, interrupted: true);
@@ -390,6 +424,8 @@ class CodexKernel
       }
       _serverTurn = serverTurn;
       if (_cancelRequested) unawaited(_interrupt());
+    } on CodexRouteMismatch {
+      _fail(_routeUnavailable);
     } on Object {
       if (_disposed || _health.status == KernelHealthStatus.failed) return;
       _fail(

@@ -73,7 +73,7 @@ def request(write, frames, id_, method, params):
             return frame["result"]
 
 
-def inspect(write, frames):
+def inspect(write, frames, cwd):
     init = request(write, frames, 1, "initialize", {
         "clientInfo": {"name": "baocode-smoke", "version": "1.0.0"},
     })
@@ -83,6 +83,20 @@ def inspect(write, frames):
     account = request(write, frames, 2, "account/read", {"refreshToken": False})
     if account.get("account") is not None or account.get("requiresOpenaiAuth") is not True:
         raise RuntimeError("Smoke must run with an isolated signed-out account")
+
+    config = request(write, frames, 3, "config/read", {
+        "cwd": str(cwd), "includeLayers": False,
+    }).get("config", {})
+    if (config.get("model_provider") not in (None, "openai")
+            or "openai_base_url" not in config or config["openai_base_url"] is not None
+            or config.get("chatgpt_base_url") != "https://chatgpt.com/backend-api/"):
+        raise RuntimeError("Smoke could not verify the stock ChatGPT endpoint")
+    providers = request(write, frames, 4, "modelProvider/list", {})
+    openai = [row for row in providers.get("data", []) if row.get("id") == "openai"]
+    if (providers.get("defaultProviderId") != "openai" or len(openai) != 1
+            or openai[0].get("baseUrl") is not None
+            or openai[0].get("settings", {}).get("type") != "openai"):
+        raise RuntimeError("Smoke could not verify the stock OpenAI provider")
 
 
 def inspect_through_daemon(pipe, frames, codex, cwd, home):
@@ -120,7 +134,7 @@ def inspect_through_daemon(pipe, frames, codex, cwd, home):
                     pending = remaining
                     yield json.loads(line)
 
-    inspect(write, child_frames())
+    inspect(write, child_frames(), cwd)
 
 
 def main():
@@ -144,10 +158,10 @@ def main():
             if args.daemon:
                 inspect_through_daemon(pipe, pipe.frames(), codex, cwd, home)
             else:
-                inspect(pipe.send, pipe.frames())
+                inspect(pipe.send, pipe.frames(), cwd)
         finally:
             pipe.close()
-    print("PASS initialize and signed-out account/read, no login or model calls")
+    print("PASS initialize, signed-out account and stock endpoint/provider; no login or model calls")
 
 
 if __name__ == "__main__":

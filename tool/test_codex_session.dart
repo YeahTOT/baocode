@@ -72,4 +72,28 @@ Future<void> main() async {
   });
   check(await creating == 'new', 'Did not return new thread id');
   second.close();
+
+  for (final resume in [null, 'prior']) {
+    final wire = FakeWire();
+    final guarded = CodexSession(
+      CodexRpc(wire),
+      resumeId: resume,
+      requiredModelProvider: 'openai',
+    );
+    final opened = fails(guarded.openThread('gpt-looking'));
+    reply(wire, await at(wire, 0, 'initialize'), const {});
+    final thread = await at(
+      wire,
+      2,
+      resume == null ? 'thread/start' : 'thread/resume',
+    );
+    reply(wire, thread, {
+      'thread': {'id': resume ?? 'fresh', 'modelProvider': 'fixture-custom'},
+    });
+    check(await opened, 'Thread used an unexpected provider');
+    check(guarded.threadId == null, 'Accepted a thread on another provider');
+    check(await fails(guarded.startTurn(const {})), 'Sent on unverified route');
+    check(wire.writes.length == 3, 'Forwarded an unverified model turn');
+    guarded.close();
+  }
 }
