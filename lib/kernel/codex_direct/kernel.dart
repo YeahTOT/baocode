@@ -375,7 +375,11 @@ final class CodexDirectKernel
     unawaited(_work = _start(turn));
   }
 
+  /// Set by the composer; only called after we know turn/start was never sent.
+  bool Function(KernelTurn turn)? restoreUnsentDraft;
+
   Future<void> _start(KernelTurn turn) async {
+    var attemptedSend = false;
     try {
       final cwd = _context.cwd;
       if (cwd == null) {
@@ -399,6 +403,7 @@ final class CodexDirectKernel
           'This official Codex model does not accept images. The message was not sent.',
         );
       }
+      attemptedSend = true;
       final id = await session.sendText(
         turn.text,
         effort: _effectiveEffort,
@@ -438,6 +443,10 @@ final class CodexDirectKernel
       if (_cancelRequested) await _session!.interrupt(id);
     } on Object catch (error) {
       if (!_disposed && _clientTurn == turn.id) {
+        if ((!attemptedSend || error is CodexInputNotSent) &&
+            restoreUnsentDraft?.call(turn) == true) {
+          emit(ItemRemoved(nextSeq, turn.id));
+        }
         _fail(
           error is CodexDirectRpcException
               ? error.message

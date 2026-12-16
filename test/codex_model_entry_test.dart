@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:baocode/chat/chat_session.dart';
 import 'package:baocode/chat/composer/composer_picker.dart';
 import 'package:baocode/chat/composer/session_model_picker.dart';
@@ -33,6 +35,23 @@ void main() {
       expect(session.models?.selected.label, 'Official GPT');
     },
   );
+
+  test('a failed Codex preflight restores the unsent draft', () async {
+    final root = await Directory.systemTemp.createTemp('bao-direct-draft-');
+    addTearDown(() => root.delete(recursive: true));
+    final session = ChatSession(
+      kernelContext: KernelContext(cwd: '${root.path}/missing-project'),
+      historyCount: 0,
+    );
+    addTearDown(session.dispose);
+    expect(session.pickDirectCodexModel(model), isTrue);
+    expect(
+      session.send(const ComposerMessage(text: 'Keep this draft')),
+      isNotNull,
+    );
+    await session.stopped;
+    expect(session.draft.pendingMessage?.text, 'Keep this draft');
+  });
 
   test('the native model chooser cannot convert an existing thread', () {
     final session = ChatSession(

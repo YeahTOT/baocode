@@ -11,15 +11,24 @@ import '../../workspace/editor_launcher.dart';
 
 Future<CodexModelSelection?> showDirectCodexModels(
   BuildContext context,
-  String project,
-) => showDialog<CodexModelSelection>(
+  String project, {
+  bool accountOnly = false,
+  VoidCallback? onSignedIn,
+}) => showDialog<CodexModelSelection>(
   context: context,
-  builder: (_) => _CodexModels(project),
+  builder: (_) =>
+      _CodexModels(project, accountOnly: accountOnly, onSignedIn: onSignedIn),
 );
 
 class _CodexModels extends StatefulWidget {
-  const _CodexModels(this.project);
+  const _CodexModels(
+    this.project, {
+    required this.accountOnly,
+    this.onSignedIn,
+  });
   final String project;
+  final bool accountOnly;
+  final VoidCallback? onSignedIn;
 
   @override
   State<_CodexModels> createState() => _CodexModelsState();
@@ -116,7 +125,12 @@ class _CodexModelsState extends State<_CodexModels> {
       setState(() => _challenge = null);
       if (outcome == DeviceLoginOutcome.signedIn) {
         final catalog = await runtime.loadModels();
-        if (mounted) setState(() => _catalog = catalog);
+        if (mounted) {
+          setState(() => _catalog = catalog);
+          if (catalog.account == CodexHostAccount.chatgpt) {
+            widget.onSignedIn?.call();
+          }
+        }
       } else if (outcome != DeviceLoginOutcome.canceled) {
         setState(
           () =>
@@ -144,7 +158,11 @@ class _CodexModelsState extends State<_CodexModels> {
     final catalog = _catalog;
     final challenge = _challenge;
     return AlertDialog(
-      title: Text(_text('Official Codex models', '官方 Codex 模型')),
+      title: Text(
+        widget.accountOnly
+            ? _text('Official Codex sign-in', '官方 Codex 登录')
+            : _text('Official Codex models', '官方 Codex 模型'),
+      ),
       content: SizedBox(
         width: 390,
         child: SingleChildScrollView(
@@ -201,6 +219,13 @@ class _CodexModelsState extends State<_CodexModels> {
                   _text(
                     'This host is not using a ChatGPT login. BaoCode will not send via another provider.',
                     '此主机未使用 ChatGPT 登录。BaoCode 不会改走其他提供商。',
+                  ),
+                )
+              else if (catalog != null && widget.accountOnly)
+                Text(
+                  _text(
+                    'This project host is signed in to ChatGPT.',
+                    '此项目主机已登录 ChatGPT。',
                   ),
                 )
               else if (catalog != null) ...[

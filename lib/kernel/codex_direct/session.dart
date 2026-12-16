@@ -84,24 +84,33 @@ final class CodexDirectSession {
     List<CodexImage> images = const [],
   }) async {
     if (_uncertain) {
-      throw const CodexDirectRpcException(
+      throw const CodexInputNotSent(
         'The last Codex send is unconfirmed. Reopen this conversation before sending again.',
       );
     }
     if (_sending ||
         _activeTurn != null ||
         (text.trim().isEmpty && images.isEmpty)) {
-      throw const CodexDirectRpcException(
+      throw const CodexInputNotSent(
         'Codex already has an active turn or the input is empty.',
       );
     }
     _sending = true;
     try {
-      final nativeImages = images.isEmpty
-          ? const <Map<String, Object?>>[]
-          : await Isolate.run(() => encodeCodexImageInput(images));
-      await _requireOfficialChatGpt(_rpc, _cwd);
-      await _verifyIdentity?.call();
+      final List<Map<String, Object?>> nativeImages;
+      try {
+        nativeImages = images.isEmpty
+            ? const <Map<String, Object?>>[]
+            : await Isolate.run(() => encodeCodexImageInput(images));
+        await _requireOfficialChatGpt(_rpc, _cwd);
+        await _verifyIdentity?.call();
+      } on Object catch (error) {
+        throw CodexInputNotSent(
+          error is CodexDirectRpcException
+              ? error.message
+              : 'Codex could not validate the project host before sending.',
+        );
+      }
       try {
         final response = await _rpc.request('turn/start', {
           'threadId': threadId,

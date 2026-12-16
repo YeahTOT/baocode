@@ -214,6 +214,19 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
     )) {
       kernel.editWatch = _ReviewWatch(this);
     }
+    if (_kernel case final CodexDirectKernel direct) {
+      direct.restoreUnsentDraft = (turn) {
+        if (_disposed ||
+            !identical(_kernel, direct) ||
+            (draft.content ?? '').trim().isNotEmpty ||
+            draft.images.isNotEmpty ||
+            draft.pendingMessage != null) {
+          return false;
+        }
+        draft.restore(turn.text, turn.images);
+        return true;
+      };
+    }
     _subscription = _kernel.events.listen(_apply);
   }
 

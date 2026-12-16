@@ -196,10 +196,15 @@ final class CodexDirectRpc {
 
 typedef _Pending = ({Completer<Map<String, Object?>> reply, Timer timer});
 
-final class CodexDirectRpcException implements Exception {
+base class CodexDirectRpcException implements Exception {
   const CodexDirectRpcException(this.message);
   final String message;
 
   @override
   String toString() => message;
+}
+
+/// Input rejected entirely before a turn was submitted to the native server.
+final class CodexInputNotSent extends CodexDirectRpcException {
+  const CodexInputNotSent(super.message);
 }

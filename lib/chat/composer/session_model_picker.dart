@@ -259,6 +259,22 @@ class SessionModelPicker extends StatelessWidget {
             option.group != null && option.group!.id != builtinProviderId,
       ),
       footers: [
+        if (session.kernelContext.cwd case final String project
+            when session.onDirectCodex)
+          (
+            label: Localizations.localeOf(context).languageCode == 'zh'
+                ? '官方 Codex 登录'
+                : 'Official Codex sign-in',
+            icon: Icons.account_circle_outlined,
+            onTap: () => unawaited(
+              showDirectCodexModels(
+                context,
+                project,
+                accountOnly: true,
+                onSignedIn: session.restart,
+              ),
+            ),
+          ),
         if (fallback != null)
           (
             label: l10n.modelsFallbackSwitchBack(picked),

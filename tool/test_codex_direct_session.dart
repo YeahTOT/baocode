@@ -88,14 +88,14 @@ Future<void> main() async {
     'thread creation explicitly selects OpenAI',
   );
   reverseProxy = true;
-  await refuse(() => session.sendText('private input'));
+  await refuse(() => session.sendText('private input'), definitelyUnsent: true);
   check(
     messages.every((v) => v['method'] != 'turn/start'),
     'route redirect prevents send',
   );
   reverseProxy = false;
   account = 'apiKey';
-  await refuse(() => session.sendText('private input'));
+  await refuse(() => session.sendText('private input'), definitelyUnsent: true);
   check(
     messages.every((v) => v['method'] != 'turn/start'),
     'API key prevents send',
@@ -154,7 +154,7 @@ Future<void> main() async {
   );
   session.finish('first');
   failTurn = true;
-  await refuse(() => session.sendText('uncertain'));
+  await refuse(() => session.sendText('uncertain'), definitelyUnsent: false);
   failTurn = false;
   await refuse(() => session.sendText('never replay'));
   check(
@@ -165,10 +165,19 @@ Future<void> main() async {
   await output.close();
 }
 
-Future<void> refuse(Future<Object?> Function() body) async {
+Future<void> refuse(
+  Future<Object?> Function() body, {
+  bool? definitelyUnsent,
+}) async {
   try {
     await body();
-  } on CodexDirectRpcException {
+  } on CodexDirectRpcException catch (error) {
+    if (definitelyUnsent != null &&
+        (error is CodexInputNotSent) != definitelyUnsent) {
+      throw StateError(
+        'Preflight failures and uncertain sends were not separated.',
+      );
+    }
     return;
   }
   throw StateError('Expected route or session rejection.');
