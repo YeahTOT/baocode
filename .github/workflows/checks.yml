@@ -58,6 +58,17 @@ jobs:
         run: |
           python3 tool/test_codex_direct_wiring.py
           dart tool/test_codex_direct_rpc.dart
+          dart tool/test_codex_direct_route.dart
+          cli_dir="$(mktemp -d)"
+          trap 'rm -rf "$cli_dir"' EXIT
+          asset=codex-x86_64-unknown-linux-musl.tar.gz
+          curl --fail --location --silent --show-error --retry 2 \
+            "https://github.com/openai/codex/releases/download/rust-v0.177.3/$asset" \
+            -o "$cli_dir/$asset"
+          (cd "$cli_dir" && echo "bd983f2a0525cef736287e86eccc741b51867252eea891ecc2967ad6c83e191a  $asset" | sha256sum -c)
+          tar -xzf "$cli_dir/$asset" -C "$cli_dir"
+          dart tool/smoke_codex_direct_stdio.dart "$cli_dir/${asset%.tar.gz}"
+          dart tool/smoke_codex_direct_stdio.dart "$cli_dir/${asset%.tar.gz}" --custom-route
           flutter test test/models/codex_direct_wiring_test.dart
       # The files changed alone: many older ones are not formatted yet.
       - name: Format the Dart files changed
