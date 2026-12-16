@@ -1,6 +1,7 @@
 // Uses a pinned loopback SSH fixture provisioned by tool/codex_ssh_smoke.sh.
 import 'dart:io';
 
+import 'package:bao_remote/client.dart' show SshAuth, SshServer;
 import 'package:baocode/kernel/codex/codex_discovery.dart';
 import 'package:baocode/kernel/codex/codex_rpc.dart';
 import 'package:baocode/kernel/codex/codex_session.dart';
