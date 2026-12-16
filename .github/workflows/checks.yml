@@ -76,6 +76,7 @@ jobs:
           dart tool/smoke_codex_direct_stdio.dart "$cli_dir/${asset%.tar.gz}"
           dart tool/smoke_codex_direct_stdio.dart "$cli_dir/${asset%.tar.gz}" --custom-route
           flutter test test/models/codex_direct_wiring_test.dart
+          flutter test test/codex_model_entry_test.dart
       # The files changed alone: many older ones are not formatted yet.
       - name: Format the Dart files changed
         if: github.event_name == 'pull_request'

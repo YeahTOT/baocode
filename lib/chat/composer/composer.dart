@@ -1717,11 +1717,12 @@ class ChatComposerState extends State<ChatComposer>
       onSubmit(message);
       return;
     }
-    widget.session.send(
+    final accepted = widget.session.send(
       message,
       editor: widget.openEditor,
       from: UserPlace.computer,
     );
+    if (accepted == null && widget.session.onDirectCodex) return;
     _pool = {};
     _controller.clear();
     _leaveHistory();

@@ -1,0 +1,192 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../kernel/codex_direct/catalog.dart';
+import '../../kernel/codex_direct/device_login.dart';
+import '../../kernel/codex_direct/project_runtime.dart';
+import '../../kernel/codex_direct/rpc.dart';
+import '../../workspace/editor_launcher.dart';
+
+Future<CodexCatalogModel?> showDirectCodexModels(
+  BuildContext context,
+  String project,
+) => showDialog<CodexCatalogModel>(
+  context: context,
+  builder: (_) => _CodexModels(project),
+);
+
+class _CodexModels extends StatefulWidget {
+  const _CodexModels(this.project);
+  final String project;
+
+  @override
+  State<_CodexModels> createState() => _CodexModelsState();
+}
+
+class _CodexModelsState extends State<_CodexModels> {
+  CodexProjectRuntime? _runtime;
+  CodexHostCatalog? _catalog;
+  CodexDeviceChallenge? _challenge;
+  String? _error;
+  bool _busy = true;
+
+  bool get _zh => Localizations.localeOf(context).languageCode == 'zh';
+  String _text(String en, String zh) => _zh ? zh : en;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final runtime = await CodexProjectRuntime.open(
+        widget.project,
+        onEvent: (_) {},
+        onServerRequest: (request) {
+          if (request['id'] case final id?) {
+            _runtime?.connection.rpc.replyUnsupported(id);
+          }
+        },
+      );
+      if (!mounted) {
+        await runtime.close();
+        return;
+      }
+      _runtime = runtime;
+      final catalog = await runtime.loadModels();
+      if (mounted) setState(() => _catalog = catalog);
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = _message(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _message(Object error) => error is CodexDirectRpcException
+      ? error.message
+      : _text(
+          'The official Codex App Server is unavailable on this project host.',
+          '此项目主机上的官方 Codex App Server 不可用。',
+        );
+
+  Future<void> _signIn() async {
+    final runtime = _runtime;
+    if (runtime == null || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final challenge = await runtime.login.start();
+      if (!mounted) return;
+      setState(() {
+        _challenge = challenge;
+        _busy = false;
+      });
+      final outcome = await challenge.outcome;
+      if (!mounted) return;
+      setState(() => _challenge = null);
+      if (outcome == DeviceLoginOutcome.signedIn) {
+        final catalog = await runtime.loadModels();
+        if (mounted) setState(() => _catalog = catalog);
+      } else if (outcome != DeviceLoginOutcome.canceled) {
+        setState(
+          () =>
+              _error = _text('Codex sign-in did not complete.', 'Codex 登录未完成。'),
+        );
+      }
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = _message(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_runtime case final runtime?) {
+      unawaited(runtime.close().catchError((Object _) {}));
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final catalog = _catalog;
+    final challenge = _challenge;
+    return AlertDialog(
+      title: Text(_text('Official Codex models', '官方 Codex 模型')),
+      content: SizedBox(
+        width: 390,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_busy) const LinearProgressIndicator(),
+              if (_error case final error?) Text(error),
+              if (challenge != null) ...[
+                Text(
+                  _text(
+                    'Enter this code on the official OpenAI page.',
+                    '在 OpenAI 官方页面输入此代码。',
+                  ),
+                ),
+                SelectableText(challenge.code),
+                TextButton(
+                  onPressed: () =>
+                      unawaited(openExternal(challenge.url.toString())),
+                  child: Text(_text('Open official sign-in page', '打开官方登录页面')),
+                ),
+                TextButton(
+                  onPressed: () => unawaited(_runtime?.login.cancel()),
+                  child: Text(_text('Cancel sign-in', '取消登录')),
+                ),
+              ] else if (catalog?.account == CodexHostAccount.signedOut)
+                TextButton(
+                  onPressed: _busy ? null : () => unawaited(_signIn()),
+                  child: Text(
+                    _text(
+                      'Sign in to ChatGPT on this project host',
+                      '在此项目主机登录 ChatGPT',
+                    ),
+                  ),
+                )
+              else if (catalog?.account == CodexHostAccount.unsupported)
+                Text(
+                  _text(
+                    'This host is not using a ChatGPT login. BaoCode will not send via another provider.',
+                    '此主机未使用 ChatGPT 登录。BaoCode 不会改走其他提供商。',
+                  ),
+                )
+              else if (catalog != null) ...[
+                if (catalog.models.isEmpty)
+                  Text(
+                    _text(
+                      'No models are available to this account.',
+                      '当前账户没有可用模型。',
+                    ),
+                  ),
+                for (final model in catalog.models)
+                  ListTile(
+                    title: Text(model.label),
+                    subtitle: Text(model.slug),
+                    onTap: () => Navigator.of(context).pop(model),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(_text('Close', '关闭')),
+        ),
+      ],
+    );
+  }
+}

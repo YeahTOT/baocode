@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../channel/channel_setup.dart' show ChannelSetup;
 import '../../kernel/agent_kernel.dart';
+import '../../kernel/codex_direct/catalog.dart';
 import '../../kernel/kernel_types.dart';
 import '../../l10n/l10n.dart';
 import '../../models/model_provider.dart'
@@ -20,6 +21,7 @@ import '../chat_session.dart';
 import '../resume_after_reset.dart';
 import '../widgets/hover_builder.dart';
 import 'composer_picker.dart';
+import 'codex_model_dialog.dart';
 
 /// The pill that picks [session]'s model, each model's settings (its
 /// effort, its context) beside it: the composer's, and the one a plan is
@@ -33,6 +35,7 @@ class SessionModelPicker extends StatelessWidget {
     this.tooltip,
     this.tapRegionGroupId,
     this.focusNode,
+    this.pickDirectModels = showDirectCodexModels,
   });
 
   final ChatSession session;
@@ -45,6 +48,8 @@ class SessionModelPicker extends StatelessWidget {
   final String? tooltip;
   final Object? tapRegionGroupId;
   final FocusNode? focusNode;
+  final Future<CodexCatalogModel?> Function(BuildContext, String)
+  pickDirectModels;
 
   /// The model with its settings, e.g. "Opus · 1M · High": the context
   /// only when it is not the standard one; its upstream before it only
@@ -130,15 +135,68 @@ class SessionModelPicker extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     // Its switches turned, as settings.json says.
     listenable: Listenable.merge([
+      session,
       ?ResumeAfterResetSetting.changes,
       ModelProviders.current,
     ]),
     builder: (context, _) => _build(context),
   );
 
+  Future<void> _pickDirectCodex(BuildContext context) async {
+    final project = session.kernelContext.cwd;
+    if (!session.canPickDirectCodex || project == null) return;
+    if (session.draft.images.isNotEmpty) {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          content: Text(
+            Localizations.localeOf(context).languageCode == 'zh'
+                ? '此 Codex 版本目前只接受文字。请先移除草稿里的图片。'
+                : 'This Codex build accepts text only. Remove the draft images first.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    final picked = await pickDirectModels(context, project);
+    if (picked != null) session.pickDirectCodexModel(picked);
+  }
+
   Widget _build(BuildContext context) {
     final model = session.models;
     final l10n = context.l10n;
+    final codexLabel = Localizations.localeOf(context).languageCode == 'zh'
+        ? '添加 Codex 模型'
+        : 'Add Codex models';
+    if (model == null && session.canPickDirectCodex) {
+      final codex = KernelOption(
+        'codex-direct-add',
+        codexLabel,
+        Icons.code_rounded,
+        '',
+      );
+      final other = KernelOption(
+        'other-model-setup',
+        l10n.modelSetUp,
+        Icons.tune_rounded,
+        '',
+      );
+      return ComposerPicker(
+        key: pickerKey,
+        options: [codex, other],
+        selected: other,
+        label: l10n.modelSetUp,
+        onSelected: (option) => option == codex
+            ? unawaited(_pickDirectCodex(context))
+            : unawaited(showModelWelcome(context)),
+      );
+    }
     if (model == null) {
       if (!session.health.noModel) return const SizedBox.shrink();
       return _SetUpPill(
@@ -174,6 +232,12 @@ class SessionModelPicker extends StatelessWidget {
             option.group != null && option.group!.id != builtinProviderId,
       ),
       footers: [
+        if (session.canPickDirectCodex)
+          (
+            label: codexLabel,
+            icon: Icons.code_rounded,
+            onTap: () => unawaited(_pickDirectCodex(context)),
+          ),
         if (fallback != null)
           (
             label: l10n.modelsFallbackSwitchBack(picked),

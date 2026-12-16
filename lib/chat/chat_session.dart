@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../kernel/agent_kernel.dart';
+import '../kernel/codex_direct/catalog.dart';
+import '../kernel/codex_direct/kernel.dart';
 import '../kernel/kernel_event.dart';
 import '../kernel/kernel_registry.dart';
 import '../kernel/kernel_types.dart';
@@ -405,10 +407,11 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
 
   /// Null once locked, or with nothing to choose from.
   KernelChoice? get kernelChoice {
-    if (kernelLocked || kernels.length < 2) return null;
+    final index = kernels.indexWhere((choice) => choice.id == kernel.id);
+    if (kernelLocked || kernels.length < 2 || index < 0) return null;
     return KernelChoice(
       options: _kernelOptions,
-      selected: _kernelOptions[kernels.indexOf(kernel)],
+      selected: _kernelOptions[index],
       onSelected: (option) =>
           setKernel(kernels.firstWhere((k) => k.id == option.id)),
     );
@@ -424,6 +427,23 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
     );
     _connect(descriptor);
     notifyListeners();
+  }
+
+  bool get onDirectCodex => _kernel is CodexDirectKernel;
+
+  bool get canPickDirectCodex =>
+      !_disposed && !kernelLocked && kernelContext.cwd != null;
+
+  /// The only way a fresh composer selects the internal Codex adapter.
+  /// Existing sessions and drafts with unsupported attachments are untouched.
+  bool pickDirectCodexModel(CodexCatalogModel picked) {
+    if (!canPickDirectCodex || draft.images.isNotEmpty) return false;
+    if (_kernel case final CodexDirectKernel direct) {
+      direct.pickModel(picked);
+    } else {
+      setKernel(directCodexDescriptor(picked));
+    }
+    return true;
   }
 
   // --- Facets: what the kernel declares ------------------------------------------
@@ -1285,7 +1305,10 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
     UserPlace? from,
     List<String> notes = const [],
   }) {
-    if (message.isEmpty || !canSend) return null;
+    if (message.isEmpty ||
+        !canSend ||
+        (onDirectCodex && message.images.isNotEmpty))
+      return null;
     int? targetIndex;
     final isAgentMessage = message.text.trimLeft().startsWith('<agent-message');
     if (!isAgentMessage && _editBeforeIds != null) {

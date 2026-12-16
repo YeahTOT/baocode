@@ -78,6 +78,21 @@ final class CodexDirectRpc {
     _write(_encode({'id': id, 'result': result}));
   }
 
+  void replyUnsupported(Object id) {
+    _ensureOpen();
+    if (id is! String && id is! int)
+      throw ArgumentError('Invalid App Server request ID.');
+    _write(
+      _encode({
+        'id': id,
+        'error': {
+          'code': -32601,
+          'message': 'This BaoCode client does not support the request.',
+        },
+      }),
+    );
+  }
+
   void close() => _close('App Server connection closed.');
 
   void _ensureOpen() {
