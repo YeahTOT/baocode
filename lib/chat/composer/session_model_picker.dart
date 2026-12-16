@@ -174,13 +174,10 @@ class SessionModelPicker extends StatelessWidget {
     final codexLabel = Localizations.localeOf(context).languageCode == 'zh'
         ? '添加 Codex 模型'
         : 'Add Codex models';
-    if (model == null && session.canPickDirectCodex) {
-      final codex = KernelOption(
-        'codex-direct-add',
-        codexLabel,
-        Icons.code_rounded,
-        '',
-      );
+    final codex = session.canPickDirectCodex
+        ? KernelOption('codex-direct-add', codexLabel, Icons.code_rounded, '')
+        : null;
+    if (model == null && codex != null) {
       final other = KernelOption(
         'other-model-setup',
         l10n.modelSetUp,
@@ -210,18 +207,20 @@ class SessionModelPicker extends StatelessWidget {
     final picked = model.selected.label;
     return ComposerPicker(
       key: pickerKey,
-      options: model.options,
+      options: [...model.options, ?codex],
       selected: model.selected,
       label: _label(model.selected, model.options, fallback: fallback),
       foreground: fallback == null ? null : AppColors.caution,
       // Each its name alone, one line; its maker's logo and its upstream's
       // heading tell the rest.
       describes: false,
-      settingsOf: (option) => [
-        ...session.modelSettings(option.id),
-        ?_resumeAfterLimit(context, option.id),
-        ?_autoResetCredits(context, option.id),
-      ],
+      settingsOf: (option) => option.id == codex?.id
+          ? const []
+          : [
+              ...session.modelSettings(option.id),
+              ?_resumeAfterLimit(context, option.id),
+              ?_autoResetCredits(context, option.id),
+            ],
       tooltip: fallback == null
           ? tooltip
           : l10n.modelsFallbackHint(picked, fallback),
@@ -232,12 +231,6 @@ class SessionModelPicker extends StatelessWidget {
             option.group != null && option.group!.id != builtinProviderId,
       ),
       footers: [
-        if (session.canPickDirectCodex)
-          (
-            label: codexLabel,
-            icon: Icons.code_rounded,
-            onTap: () => unawaited(_pickDirectCodex(context)),
-          ),
         if (fallback != null)
           (
             label: l10n.modelsFallbackSwitchBack(picked),
@@ -255,7 +248,13 @@ class SessionModelPicker extends StatelessWidget {
       ],
       tapRegionGroupId: tapRegionGroupId,
       focusNode: focusNode,
-      onSelected: model.onSelected,
+      onSelected: (option) {
+        if (option.id == codex?.id) {
+          unawaited(_pickDirectCodex(context));
+        } else {
+          model.onSelected(option);
+        }
+      },
     );
   }
 }

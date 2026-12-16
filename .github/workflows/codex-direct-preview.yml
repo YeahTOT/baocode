@@ -99,6 +99,11 @@ jobs:
           if ((Get-FileHash -Algorithm SHA256 $exe).Hash -ine '93964f27dbf1e66e88abb933a8dc31e8e8985228ed3a12d001edff8753d082c2') {
             throw 'Wrong native Codex companion'
           }
+          $license = Join-Path $codex 'LICENSE.txt'
+          curl.exe -fsSL --retry 2 "https://raw.githubusercontent.com/openai/codex/rust-v0.177.3/LICENSE" -o $license
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash -Algorithm SHA256 $license).Hash -ine 'd17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc') {
+            throw 'The official Codex license could not be verified'
+          }
           $lines = Get-ChildItem -File -Recurse $bundle | Sort-Object FullName | ForEach-Object {
             $relative = [IO.Path]::GetRelativePath($bundle, $_.FullName).Replace('\', '/')
             "{0}  {1}" -f (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant(), $relative
