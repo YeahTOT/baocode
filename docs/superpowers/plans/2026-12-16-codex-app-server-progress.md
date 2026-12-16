@@ -11,3 +11,7 @@
 - Mock-gated Codex kernel now uses the tested RPC and session; it waits for initialize, sends initialized, scopes to project cwd and opens/resumes the correct thread. Interrupt waits for server completion; disconnect reports interruption, not success. A turn with unknown delivery is never replayed.
 - Three standalone Dart checks and targeted analysis passed. Flutter kernel tests were added but have not yet run; local Flutter bootstrap is unavailable. Registry activation, live account/model discovery and SSH routing remain open.
 - Official CLI 0.172.0-alpha.2 accepted initialize. Live unauthenticated thread creation was blocked by the runner's App Server filesystem sandbox (socket-directory ownership/mode); resume and actual prompting remain unverified. Do not relax the sandbox for this smoke test.
+
+## Project-host transport
+- The local and SSH process paths share one JSONL codec. Tested one-byte chunks across multibyte UTF-8, stderr isolation, permanent remote loss, and exactly one attempted write for an unacknowledged RPC. Added a project-host launcher using the existing authenticated SSH client and stdio only; it is not activated in the registry.
+- Next: validate Flutter kernel and host routing in CI, then connect the launcher to a lazy-starting desktop kernel and validate discovery/account/login before enabling the registry. Real SSH reconnect/host auth and Windows package remain unverified.
