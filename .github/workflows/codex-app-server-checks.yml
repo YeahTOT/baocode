@@ -98,3 +98,63 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           path: ${{ runner.temp }}/baocode-preview-artifact/
+
+  native-smoke:
+    name: Windows release and official Codex smoke
+    needs: windows-preview
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: BaoCode-Codex-Preview-win-x64
+          path: build/preview-smoke-archive
+      - name: Verify and launch packaged app on disposable runner
+        shell: pwsh
+        run: |
+          $source = 'build\preview-smoke-archive'
+          $line = (Get-Content -LiteralPath (Join-Path $source 'SHA256SUMS.txt') -Raw).Trim()
+          $hash, $name = $line -split '\s+', 2
+          $zip = Join-Path $source $name
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $hash) { throw 'Preview ZIP checksum mismatch' }
+          $bundle = Join-Path $env:RUNNER_TEMP 'baocode-smoke-bundle'
+          Expand-Archive -LiteralPath $zip -DestinationPath $bundle
+          $env:BAOCODE_DATA_DIR = Join-Path $env:RUNNER_TEMP 'baocode-smoke-profile'
+          New-Item -ItemType Directory -Path $env:BAOCODE_DATA_DIR -Force | Out-Null
+          $exe = Join-Path $bundle 'baocode.exe'
+          $app = Start-Process -FilePath $exe -WorkingDirectory $bundle -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(45)
+            do {
+              $app.Refresh()
+              if ($app.HasExited) { throw "Preview process exited early ($($app.ExitCode))" }
+              if ($app.MainWindowHandle -ne 0) { break }
+              Start-Sleep -Seconds 1
+            } while ((Get-Date) -lt $deadline)
+            if ($app.MainWindowHandle -eq 0) { throw 'Preview did not open a top-level window' }
+            if ($app.Path -ne $exe) { throw 'Unexpected executable path' }
+            Write-Output 'Verified the packaged Preview executable opened a Windows window.'
+          } finally {
+            if (-not $app.HasExited) { Stop-Process -Id $app.Id }
+          }
+      - name: Probe signed-out official Codex stdio
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/openai/codex/releases/download/rust-v0.172.0-alpha.2/codex-x86_64-pc-windows-msvc.exe.tar.gz'
+          $expected = '2ace0ac24b9c49c46712f085c1f48e9178a4948a48bb4d012fb03107b29d73cf'
+          $scratch = Join-Path $env:RUNNER_TEMP 'official-codex-smoke'
+          New-Item -ItemType Directory -Path $scratch -Force | Out-Null
+          $archive = Join-Path $scratch 'codex.tar.gz'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expected) {
+            throw 'Official Codex CLI archive checksum mismatch'
+          }
+          tar.exe -xf $archive -C $scratch
+          if ($LASTEXITCODE -ne 0) { throw 'Official Codex extraction failed' }
+          $codex = Get-ChildItem -LiteralPath $scratch -File -Recurse -Filter 'codex*.exe' |
+            Where-Object { $_.Name -in @('codex.exe','codex-x86_64-pc-windows-msvc.exe') } |
+            Select-Object -First 1
+          if (-not $codex) { throw 'Official Codex executable missing' }
+          python tool/test_codex_native_smoke.py --codex $codex.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Official Codex stdio smoke failed' }
