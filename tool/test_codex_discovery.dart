@@ -15,7 +15,16 @@ Future<void> main() async {
   );
   reply(wire, page, {
     'data': [
-      {'model': 'current', 'displayName': 'Current', 'isDefault': true},
+      {
+        'model': 'current',
+        'displayName': 'Current',
+        'isDefault': true,
+        'defaultReasoningEffort': 'medium',
+        'supportedReasoningEfforts': [
+          {'reasoningEffort': 'medium', 'description': 'Balanced'},
+          {'reasoningEffort': 'high', 'description': 'Thorough'},
+        ],
+      },
       {'model': 'hidden', 'hidden': true},
     ],
     'nextCursor': 'next',
@@ -34,6 +43,13 @@ Future<void> main() async {
     result.first.isDefault && result.first.label == 'Current',
     'Lost default model',
   );
+  check(
+    result.first.defaultEffort == 'medium' &&
+        result.first.efforts.map((e) => e.id).join(',') == 'medium,high' &&
+        result.first.efforts.last.description == 'Thorough',
+    'Lost server-supplied model effort choices',
+  );
+  check(result.last.efforts.isEmpty, 'Invented choices for another model');
   final signedOut = discovery.account();
   final read = await at(wire, 2, 'account/read');
   check(

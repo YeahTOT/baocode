@@ -9158,6 +9158,8 @@ exec /usr/bin/env "\$@"
         },
       );
       addTearDown(live.dispose);
+      final previewEvents = <KernelEvent>[];
+      live.events.listen(previewEvents.add);
       expect(launches, 0);
       expect(live.model.options, isEmpty);
       live.prepare();
@@ -9171,12 +9173,27 @@ exec /usr/bin/env "\$@"
         'account/read',
         'model/list',
       ]);
+      expect(live.effort.selected, 'medium');
+      live.effort.select('host-model', 'high');
+      live.effort.select('host-model', 'not-supported');
+      expect(live.effort.selected, 'high');
+      await live.refreshUsage();
+      expect(live.accountLimits.single.label, '5h');
+      expect(live.accountLimits.single.utilization, 0.08);
+      expect(
+        previewEvents.whereType<StatsReported>().last.stats.limitsState,
+        LimitsState.idle,
+      );
       live.send(const KernelTurn(id: 'preview', text: 'hi'));
       await pumpEventQueue();
       final thread = fixture.written.firstWhere(
         (f) => f['method'] == 'thread/start',
       );
       expect(thread['params'], {'model': 'host-model', 'cwd': '/project'});
+      final turn = fixture.written.firstWhere(
+        (f) => f['method'] == 'turn/start',
+      );
+      expect((turn['params'] as Map)['effort'], 'high');
     });
 
     test('preview does not create a thread with an API key account', () async {
@@ -9230,8 +9247,21 @@ class _FakeServer implements CodexTransport {
       },
       'model/list' => {
         'data': [
-          {'model': 'host-model', 'isDefault': true},
+          {
+            'model': 'host-model',
+            'isDefault': true,
+            'defaultReasoningEffort': 'medium',
+            'supportedReasoningEfforts': [
+              {'reasoningEffort': 'medium'},
+              {'reasoningEffort': 'high'},
+            ],
+          },
         ],
+      },
+      'account/rateLimits/read' => {
+        'rateLimits': {
+          'primary': {'usedPercent': 8, 'windowDurationMins': 300},
+        },
       },
       'thread/start' => {
         'thread': {'id': 'th'},

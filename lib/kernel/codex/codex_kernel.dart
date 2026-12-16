@@ -21,9 +21,11 @@ class CodexKernel
     implements
         AgentKernel,
         SelectsModel,
+        SelectsEffort,
         SelectsMode,
         ProvidesCommands,
         ReportsContext,
+        ReportsUsage,
         RewindsConversation {
   CodexKernel(
     this.descriptor,
@@ -33,6 +35,7 @@ class CodexKernel
        _cwd = null,
        _resume = null,
        _preferredModel = null,
+       _settings = const {},
        _health = KernelHealth.ready {
     _bind(
       transport,
@@ -50,12 +53,15 @@ class CodexKernel
        _cwd = cwd,
        _resume = context.resume?.id,
        _preferredModel = context.settings[KernelChoiceKind.model.name],
+       _settings = context.settings,
        _health = KernelHealth.idle;
 
   final Future<CodexTransport> Function()? _launch;
   final String? _cwd;
   final String? _resume;
   final String? _preferredModel;
+  final Map<String, String> _settings;
+  final _catalog = <String, CodexModel>{};
   Future<bool>? _connecting;
 
   void _bind(CodexTransport transport, {String? cwd, String? resumeId}) {
@@ -110,6 +116,7 @@ class CodexKernel
       final models = await discovery.models();
       if (_disposed || _health.status == KernelHealthStatus.failed)
         return false;
+      _catalog.addEntries(models.map((entry) => MapEntry(entry.id, entry)));
       model.options = [
         for (final entry in models)
           KernelOption(
@@ -270,6 +277,85 @@ class CodexKernel
     unawaited(_start(turn));
   }
 
+  @override
+  late final ModelSetting effort = _CodexEffort(this);
+
+  List<RateLimitWindow> _limits = const [];
+  DateTime? _lastUsageCheck;
+  Future<void>? _usageCheck;
+
+  @override
+  List<RateLimitWindow> get accountLimits => _limits;
+
+  @override
+  String? get usageAccount => null;
+
+  @override
+  Future<void> refreshUsage({bool force = false}) {
+    if (_launch == null || _disposed) return Future.value();
+    if (_usageCheck case final pending?) return pending;
+    if (!force && _lastUsageCheck != null) {
+      final checked = _lastUsageCheck!;
+      if (DateTime.now().difference(checked) < const Duration(seconds: 30)) {
+        return Future.value();
+      }
+    }
+    return _usageCheck = _readUsage().whenComplete(() => _usageCheck = null);
+  }
+
+  Future<void> _readUsage() async {
+    if (!await _connect() ||
+        _disposed ||
+        _health.status != KernelHealthStatus.ready) {
+      return;
+    }
+    _lastUsageCheck = DateTime.now();
+    emit(
+      StatsReported(
+        nextSeq,
+        UsageStats(limits: _limits, limitsState: LimitsState.checking),
+      ),
+    );
+    try {
+      final raw = await CodexDiscovery(_rpc!).limits();
+      if (_disposed || _health.status != KernelHealthStatus.ready) return;
+      _limits = List.unmodifiable(
+        raw.map(
+          (window) => RateLimitWindow(
+            switch (window.durationMinutes) {
+              final n? when n % 1440 == 0 => '${n ~/ 1440}d',
+              final n? when n % 60 == 0 => '${n ~/ 60}h',
+              final n? => '${n}m',
+              null => window.primary ? 'Primary' : 'Secondary',
+            },
+            window.usedPercent / 100,
+            resetsAt: window.reset,
+          ),
+        ),
+      );
+      emit(
+        StatsReported(
+          nextSeq,
+          UsageStats(
+            limits: _limits,
+            limitsState: _limits.isEmpty
+                ? LimitsState.unavailable
+                : LimitsState.idle,
+          ),
+        ),
+      );
+    } on Object {
+      if (_disposed) return;
+      _limits = const [];
+      emit(
+        StatsReported(
+          nextSeq,
+          const UsageStats(limitsState: LimitsState.unavailable),
+        ),
+      );
+    }
+  }
+
   Future<void> _start(KernelTurn turn) async {
     try {
       if (_launch != null && !await _connect()) return;
@@ -293,6 +379,7 @@ class CodexKernel
           for (final note in turn.notes) {'type': 'text', 'text': note},
         ],
         if (model.selected case final selected?) 'model': selected,
+        if (effort.selected case final level?) 'effort': level,
         'approvalPolicy': readOnly ? 'never' : 'on-request',
         'sandboxPolicy': {'type': readOnly ? 'readOnly' : 'workspaceWrite'},
       });
@@ -739,5 +826,55 @@ class CodexKernel
         finishedAt: DateTime.now(),
       ),
     );
+  }
+}
+
+final class _CodexEffort implements ModelSetting {
+  _CodexEffort(this._kernel);
+
+  final CodexKernel _kernel;
+  final _chosen = <String, String>{};
+
+  @override
+  bool get toggle => false;
+
+  @override
+  List<KernelOption> optionsFor(String model) => [
+    for (final entry
+        in _kernel._catalog[model]?.efforts ?? const <CodexEffort>[])
+      KernelOption(
+        entry.id,
+        entry.id[0].toUpperCase() + entry.id.substring(1),
+        Icons.bolt_rounded,
+        entry.description,
+      ),
+  ];
+
+  @override
+  String? get selected => switch (_kernel.model.selected) {
+    final model? => selectedFor(model),
+    null => null,
+  };
+
+  @override
+  String? selectedFor(String model) {
+    final entry = _kernel._catalog[model];
+    if (entry == null) return null;
+    final requested =
+        _chosen[model] ??
+        _kernel._settings[modelSettingKey(KernelChoiceKind.effort, model)];
+    return entry.efforts.any((item) => item.id == requested)
+        ? requested
+        : entry.defaultEffort;
+  }
+
+  @override
+  void select(String model, String id) {
+    if (!_kernel._catalog.containsKey(model) ||
+        !optionsFor(model).any((item) => item.id == id))
+      return;
+    _chosen[model] = id;
+    _kernel.model.select(model);
+    _kernel.emitInfoChanged();
   }
 }

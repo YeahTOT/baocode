@@ -1,10 +1,14 @@
 import 'codex_rpc.dart';
 
+typedef CodexEffort = ({String id, String description});
+
 typedef CodexModel = ({
   String id,
   String label,
   String description,
   bool isDefault,
+  List<CodexEffort> efforts,
+  String? defaultEffort,
 });
 
 enum CodexAccountKind { signedOut, chatgpt, apiKey, other, notRequired }
@@ -44,6 +48,8 @@ final class CodexDiscovery {
         if (id is! String || id.isEmpty) continue;
         final label = row['displayName'];
         final description = row['description'];
+        final efforts = _efforts(row['supportedReasoningEfforts']);
+        final defaultEffort = row['defaultReasoningEffort'];
         byId.putIfAbsent(
           id,
           () => (
@@ -51,6 +57,12 @@ final class CodexDiscovery {
             label: label is String && label.isNotEmpty ? label : id,
             description: description is String ? description : '',
             isDefault: row['isDefault'] == true,
+            efforts: efforts,
+            defaultEffort:
+                defaultEffort is String &&
+                    efforts.any((effort) => effort.id == defaultEffort)
+                ? defaultEffort
+                : null,
           ),
         );
       }
@@ -60,6 +72,22 @@ final class CodexDiscovery {
       cursor = next;
     }
     throw const FormatException('Invalid Codex model pagination');
+  }
+
+  static List<CodexEffort> _efforts(Object? value) {
+    if (value is! List) return const [];
+    final byId = <String, CodexEffort>{};
+    for (final row in value) {
+      if (row is! Map) continue;
+      final id = row['reasoningEffort'];
+      final description = row['description'];
+      if (id is! String || id.isEmpty) continue;
+      byId.putIfAbsent(
+        id,
+        () => (id: id, description: description is String ? description : ''),
+      );
+    }
+    return List.unmodifiable(byId.values);
   }
 
   Future<CodexAccount> account() async {

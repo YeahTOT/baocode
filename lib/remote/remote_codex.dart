@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 
 import '../kernel/codex/codex_process_transport.dart';
+import '../kernel/codex/codex_windows_executable.dart';
 import 'remote_location.dart';
 import 'ssh_host.dart';
 
@@ -14,8 +16,28 @@ Future<CodexProcessTransport> startProjectCodex(
   final host = RemoteLocation.hostOf(location);
   final path = RemoteLocation.pathOf(location);
   if (host == null) {
+    var localExecutable = executable;
+    if (Platform.isWindows) {
+      if (executable == 'codex') {
+        final path =
+            Platform.environment.entries
+                .where((entry) => entry.key.toUpperCase() == 'PATH')
+                .firstOrNull
+                ?.value ??
+            '';
+        localExecutable =
+            resolveWindowsCodex(
+              path,
+              exists: (candidate) => File(candidate).existsSync(),
+            ) ??
+            (throw StateError('Install the official native codex.exe on PATH'));
+      } else if (!isLocalWindowsAbsolutePath(executable) ||
+          !executable.toLowerCase().endsWith('.exe')) {
+        throw ArgumentError('Use an absolute local .exe path for Codex');
+      }
+    }
     return CodexProcessTransport.start(
-      executable: executable,
+      executable: localExecutable,
       workingDirectory: path,
     );
   }
